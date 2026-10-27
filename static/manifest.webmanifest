@@ -1,0 +1,12 @@
+{
+	"name": "WheelFindAWay",
+	"short_name": "WheelFindAWay",
+	"description": "Turn-by-turn navigation for cyclists",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"orientation": "portrait",
+	"background_color": "#0f1412",
+	"theme_color": "#0f1412",
+	"icons": [{ "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
