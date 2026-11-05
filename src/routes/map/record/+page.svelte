@@ -74,34 +74,14 @@
 		const m = Math.floor((s % 3600) / 60);
 		return [h, m, s % 60].map((n) => String(n).padStart(2, '0')).join(':');
 	}
-
-	// Project lng/lat onto the placeholder map, centred on the rider (~800 m across)
-	const K = (100 * 111_320) / 800;
-	const trailPath = $derived.by(() => {
-		const c = location.position;
-		if (!c || trail.length < 2) return '';
-		const cos = Math.cos((c[1] * Math.PI) / 180);
-		const pts = [...trail, c].map(
-			([lng, lat]) => `${((lng - c[0]) * K * cos).toFixed(2)} ${(-(lat - c[1]) * K).toFixed(2)}`
-		);
-		return `M${pts.join(' L')}`;
-	});
 </script>
 
-<MapView heading={recording ? location.heading : 0}>
-	{#snippet overlay()}
-		{#if trailPath}
-			<path
-				d={trailPath}
-				fill="none"
-				stroke="var(--accent)"
-				stroke-width="1.4"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-			/>
-		{/if}
-	{/snippet}
-</MapView>
+<MapView
+	rider={location.position}
+	heading={recording ? location.heading : 0}
+	{trail}
+	follow={recording}
+/>
 
 <Panel handle={false}>
 	<div class="controls">

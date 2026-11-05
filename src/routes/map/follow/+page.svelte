@@ -10,6 +10,7 @@
 	import RecentItem from '#lib/components/RecentItem.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import { NEARBY_ROUTES, RECENT_ROUTES } from '#lib/mocks/data.ts';
+	import { location } from '#lib/stores/location.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 
 	/** 'browse' = first 2B sketch, 'pick' = second 2B sketch (Nearby routes + Start) */
@@ -24,6 +25,20 @@
 		)
 	);
 
+	// Loops drawn on the map; numbered and selectable once we're picking
+	const mapRoutes = $derived(
+		NEARBY_ROUTES.map((r, i) => ({
+			id: r.id,
+			coordinates: r.coordinates,
+			active: step === 'pick' && r.id === selectedId,
+			label: step === 'pick' ? String(i + 1) : undefined,
+			onclick: () => {
+				step = 'pick';
+				selectedId = r.id;
+			}
+		}))
+	);
+
 	function showNearby() {
 		query = '';
 		step = 'pick';
@@ -35,45 +50,7 @@
 	}
 </script>
 
-<MapView>
-	{#snippet overlay()}
-		{#each NEARBY_ROUTES as r, i (r.id)}
-			{@const active = step === 'pick' && r.id === selectedId}
-			<!-- svelte-ignore a11y_click_events_have_key_events -->
-			<path
-				d={r.path}
-				fill="none"
-				stroke={active ? 'var(--accent)' : 'var(--text)'}
-				stroke-width={active ? 1.6 : 1}
-				stroke-linejoin="round"
-				role="button"
-				tabindex="-1"
-				style="cursor: pointer"
-				onclick={() => {
-					step = 'pick';
-					selectedId = r.id;
-				}}
-			/>
-			{#if step === 'pick'}
-				<g transform="translate({r.label[0]} {r.label[1]})">
-					<circle
-						r="3.2"
-						fill={active ? 'var(--accent)' : 'var(--surface)'}
-						stroke="var(--text)"
-						stroke-width="0.6"
-					/>
-					<text
-						y="1.4"
-						text-anchor="middle"
-						font-size="4"
-						font-weight="700"
-						fill={active ? 'var(--accent-ink)' : 'var(--text)'}>{i + 1}</text
-					>
-				</g>
-			{/if}
-		{/each}
-	{/snippet}
-</MapView>
+<MapView rider={location.position} routes={mapRoutes} fit />
 
 <Panel>
 	{#if step === 'browse'}

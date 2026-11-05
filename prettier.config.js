@@ -5,7 +5,8 @@ const config = {
 	trailingComma: 'none',
 	printWidth: 100,
 	plugins: ['prettier-plugin-svelte'],
-	overrides: [{ files: '*.svelte', options: { parser: 'svelte' } }]
+	overrides: [{ files: '*.svelte', options: { parser: 'svelte' } }],
+	endOfLine: 'auto'
 };
 
 export default config;

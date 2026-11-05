@@ -19,6 +19,9 @@ export interface RouteStep {
 export type Maneuver =
 	'depart' | 'straight' | 'left' | 'right' | 'slight-left' | 'slight-right' | 'arrive';
 
+/** Which backend produced a route — shown in the UI so you know if you're on mock data. */
+export type RouteSource = 'mock' | 'onemap' | 'openrouteservice';
+
 export interface Route {
 	from: Place;
 	to: Place;
@@ -28,6 +31,25 @@ export interface Route {
 	/** seconds */
 	duration: number;
 	steps: RouteStep[];
-	/** where the route came from — shown in the UI so you know if you're on mock data */
-	source: 'mock' | 'openrouteservice';
+	source: RouteSource;
+}
+
+/** Which backend produced the parking list. */
+export type ParkingSource = 'mock' | 'lta' | 'osm';
+
+/** One bicycle parking spot (racks, yellow box, …). */
+export interface BikeParking {
+	id: string;
+	/** e.g. "TAMPINES MRT STATION" or "Blk 123 void deck" */
+	name: string;
+	coord: LngLat;
+	/** number of bikes it fits, if known */
+	capacity?: number;
+	/** "Racks", "Yellow Box", "Stands", … if known */
+	rackType?: string;
+	/** covered from rain, if known */
+	sheltered?: boolean;
+	/** metres from the search point */
+	distance: number;
+	source: ParkingSource;
 }

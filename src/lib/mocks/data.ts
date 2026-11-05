@@ -1,3 +1,5 @@
+import type { LngLat } from '#lib/types.ts';
+
 /**
  * Sample content for every screen, taken from the iteration 2 sketches.
  * Replace with real data (API / database) later — screens only depend on these shapes.
@@ -58,15 +60,17 @@ export const FEED: FeedPost[] = [
 
 export interface RecentPlace {
 	name: string;
+	/** [lng, lat] so Navigate can route there */
+	coord: LngLat;
 	minutes?: number;
 	km?: number;
 }
 
 /** 2A — Navigate: recent destinations */
 export const RECENT_PLACES: RecentPlace[] = [
-	{ name: 'Tampines Mall', minutes: 25, km: 9 },
-	{ name: 'Bedok Mall', minutes: 18, km: 6 },
-	{ name: 'SUTD', minutes: 12, km: 3 }
+	{ name: 'Tampines Mall', coord: [103.945, 1.3525], minutes: 25, km: 9 },
+	{ name: 'Bedok Mall', coord: [103.9293, 1.3248], minutes: 18, km: 6 },
+	{ name: 'Changi City Point', coord: [103.9617, 1.3346], minutes: 12, km: 3 }
 ];
 
 export interface RecentRoute {
@@ -87,28 +91,59 @@ export interface NearbyRoute {
 	name: string;
 	km: number;
 	minutes: number;
-	/** loop drawn on the placeholder map, rider-centred SVG coords (−50…50) */
-	path: string;
-	/** where the number badge sits */
-	label: [number, number];
+	/** the loop, as [lng, lat] points drawn on the map */
+	coordinates: LngLat[];
 }
 
-/** 2B — Follow Route: nearby routes shown on the map (numbered loops) */
+/** Build a loop from [east, north] offsets in metres around a centre point. */
+function loop(center: LngLat, offsets: [number, number][]): LngLat[] {
+	const mPerDegLat = 111_320;
+	const mPerDegLng = mPerDegLat * Math.cos((center[1] * Math.PI) / 180);
+	const pts = offsets.map(([e, n]): LngLat => [
+		center[0] + e / mPerDegLng,
+		center[1] + n / mPerDegLat
+	]);
+	return [...pts, pts[0]]; // close the loop
+}
+
+/** 2B — Follow Route: nearby routes shown on the map (numbered loops around SUTD) */
 export const NEARBY_ROUTES: NearbyRoute[] = [
 	{
 		id: 'r1',
 		name: 'Route 1',
 		km: 5.2,
 		minutes: 22,
-		path: 'M-40 -32 C-34 -36 -24 -35 -22 -30 L-22 -16 C-22 -12 -28 -12 -28 -8 L-28 -2 C-28 2 -22 2 -22 6 L-22 22 C-22 28 -30 30 -36 28 C-42 26 -42 18 -44 10 L-44 -2 C-44 -8 -40 -10 -40 -16 Z',
-		label: [-20, -36]
+		coordinates: loop(
+			[103.9634, 1.3413],
+			[
+				[-900, 600],
+				[-200, 650],
+				[300, 500],
+				[700, 200],
+				[750, -400],
+				[300, -700],
+				[-400, -650],
+				[-850, -200],
+				[-950, 200]
+			]
+		)
 	},
 	{
 		id: 'r2',
 		name: 'Route 2',
 		km: 3.1,
 		minutes: 14,
-		path: 'M18 -12 C22 -18 30 -16 34 -14 C38 -10 36 -4 40 0 C44 4 44 12 40 14 C34 16 26 16 24 12 C22 8 26 4 20 2 C14 0 14 -6 18 -12 Z',
-		label: [18, -18]
+		coordinates: loop(
+			[103.9634, 1.3413],
+			[
+				[200, 150],
+				[700, 250],
+				[1100, 100],
+				[1150, -350],
+				[800, -550],
+				[350, -400],
+				[150, -150]
+			]
+		)
 	}
 ];
