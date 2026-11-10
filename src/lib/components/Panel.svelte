@@ -14,15 +14,16 @@
 
 <style>
 	.panel {
-		flex: none;
+		position: absolute;
+		bottom: 0;
+		left: 0;
+		right: 0;
 		max-height: 55%;
 		display: flex;
 		flex-direction: column;
 		background: var(--surface);
 		border-top: 1.5px solid var(--border-strong);
 		border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-		margin-top: calc(-1 * var(--radius-lg)); /* overlap the map slightly */
-		position: relative;
 		z-index: 10;
 	}
 	.handle {

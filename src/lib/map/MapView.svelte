@@ -207,9 +207,8 @@
 
 <style>
 	.map {
-		position: relative;
-		flex: 1;
-		min-height: 0;
+		position: absolute;
+		inset: 0;
 		overflow: hidden;
 		background: var(--map-bg);
 	}

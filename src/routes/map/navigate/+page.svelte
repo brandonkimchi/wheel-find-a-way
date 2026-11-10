@@ -3,7 +3,6 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Bike, Flame } from '@lucide/svelte';
-	import MapView from '#lib/map/MapView.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
 	import Chip from '#lib/components/Chip.svelte';
@@ -21,8 +20,6 @@
 		toast.show(`Route to ${name} — next screen not designed yet`);
 	}
 </script>
-
-<MapView />
 
 <Panel>
 	<SearchBar
