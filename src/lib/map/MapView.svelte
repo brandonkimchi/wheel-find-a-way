@@ -16,14 +16,14 @@
 		Marker,
 		addProtocol,
 		setWorkerUrl,
-		type ErrorEvent,
-		type LayerSpecification
+		type ErrorEvent
 	} from 'maplibre-gl';
 	import maplibreglWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { Protocol, PMTiles } from 'pmtiles';
 	import { Compass, Navigation, TriangleAlert } from '@lucide/svelte';
 	import ReportSheet from './ReportSheet.svelte';
+	import { buildBasemapLayers } from './mapStyles.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
@@ -42,11 +42,17 @@
 	let reportOpen = $state(false);
 
 	let map: MapLibreMap | null = null;
-	let userMarker: Marker | null = null;
+	let userMarker = $state.raw<Marker | null>(null);
 	let userCone: HTMLElement | null = null;
+	let hasFlewToUser = false;
+	let markerOnMap = false;
 
 	const PMTILES_URL =
 		import.meta.env.VITE_PMTILES_URL ?? 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles';
+
+	// Ask for GPS on mount so the browser permission prompt appears immediately.
+	// If the user denies, location.error will be set and the marker stays hidden.
+	location.startGps();
 
 	onMount(() => {
 		// Register the pmtiles:// protocol so MapLibre can read .pmtiles archives
@@ -58,11 +64,14 @@
 		const p = new PMTiles(PMTILES_URL);
 		protocol.add(p);
 
+		// TODO: persist last known position to localStorage so the map can start
+		// centered on the user's location on reload, instead of DEFAULT_ORIGIN.
+		// location.startGps() is async — position is always null here on first load.
 		map = new MapLibreMap({
 			container: 'map-container',
 			zoom: 14,
 			minZoom: 10,
-			center: [DEFAULT_ORIGIN.coord[0], DEFAULT_ORIGIN.coord[1]],
+			center: location.position ?? DEFAULT_ORIGIN.coord,
 			// restricts bounds to southwest corner of Singapore to northeast corner
 			maxBounds: [
 				[103.6, 1.2],
@@ -85,7 +94,6 @@
 
 		// Add MapLibre's default navigation controls (hidden — we have our own)
 		// but keep the attribution control visible (required by PMTiles/OSM licence)
-
 		map.on('load', () => {
 			if (!map) return;
 			// Create the user location marker (blue dot + heading cone)
@@ -100,9 +108,16 @@
 					<circle r="2.5" fill="var(--rider)" />
 				</svg>
 			`;
-			userMarker = new Marker({ element: userCone, rotationAlignment: 'map' })
-				.setLngLat([DEFAULT_ORIGIN.coord[0], DEFAULT_ORIGIN.coord[1]])
-				.addTo(map);
+
+			userMarker = new Marker({ element: userCone, rotationAlignment: 'map' });
+			// GPS may have already fired before the map finished loading.
+			// If we already have a position, add the marker now
+			if (location.position) {
+				userMarker.setLngLat(location.position).addTo(map);
+				map.flyTo({ center: location.position, zoom: 16, duration: 800 });
+				markerOnMap = true;
+				hasFlewToUser = true;
+			}
 		});
 
 		map.on('error', (e: ErrorEvent) => {
@@ -111,13 +126,23 @@
 	});
 
 	// ── Track user position ───────────────────────────────────────────────
+	// The marker is intentionally not added to the map at creation time.
+	// It becomes visible only when the first real position arrives.
 	$effect(() => {
 		const pos = location.position;
 		if (!map || !userMarker) return;
 		if (pos) {
 			userMarker.setLngLat(pos);
-			// On first position fix, fly to the user
-			map.flyTo({ center: pos, zoom: 16, duration: 800 });
+			// Add to map on first fix
+			if (!markerOnMap) {
+				userMarker.addTo(map);
+				markerOnMap = true;
+			}
+			// Fly to the user only on the first position fix
+			if (!hasFlewToUser) {
+				map.flyTo({ center: pos, zoom: 16, duration: 800 });
+				hasFlewToUser = true;
+			}
 		}
 	});
 
@@ -135,183 +160,19 @@
 
 	function recenter() {
 		const pos = location.position;
-		if (map && pos) map.flyTo({ center: pos, zoom: 16, duration: 600 });
-		else if (map) map.flyTo({ center: DEFAULT_ORIGIN.coord, zoom: 14, duration: 600 });
+		if (!pos) {
+			// No position yet — ask for GPS permission. The browser will show its
+			// native permission prompt. Once the first fix arrives the $effect above
+			// will add the marker and fly to the user automatically.
+			location.startGps();
+			return;
+		}
+		if (map) map.flyTo({ center: pos, zoom: 16, duration: 600 });
 		toast.show('Recentred');
 	}
 
 	function resetNorth() {
 		if (map) map.easeTo({ bearing: 0, duration: 300 });
-	}
-
-	/**
-	 * Build minimal basemap layers for an OpenMapTiles v3 vector PMTiles.
-	 * Source-layer names match the OpenMapTiles schema used by the
-	 * osm-malaysia-singapore-brunei.pmtiles archive.
-	 */
-	function buildBasemapLayers(): LayerSpecification[] {
-		return [
-			{
-				id: 'background',
-				type: 'background' as const,
-				paint: { 'background-color': '#e9ede8' }
-			},
-			{
-				id: 'water',
-				type: 'fill' as const,
-				source: 'basemap',
-				'source-layer': 'water',
-				paint: { 'fill-color': '#c4d8e0' }
-			},
-			{
-				id: 'landuse',
-				type: 'fill' as const,
-				source: 'basemap',
-				'source-layer': 'landuse',
-				paint: { 'fill-color': '#e4ece4' }
-			},
-			{
-				id: 'landcover',
-				type: 'fill' as const,
-				source: 'basemap',
-				'source-layer': 'landcover',
-				paint: { 'fill-color': '#dce8dc' }
-			},
-			{
-				// OpenMapTiles uses 'transportation', not 'roads'
-				id: 'roads',
-				type: 'line' as const,
-				source: 'basemap',
-				'source-layer': 'transportation',
-				paint: { 'line-color': '#d0d6d0', 'line-width': 1.5 }
-			},
-			{
-				// OpenMapTiles uses 'building' (singular), not 'buildings'
-				id: 'buildings',
-				type: 'fill' as const,
-				source: 'basemap',
-				'source-layer': 'building',
-				paint: { 'fill-color': '#e0e5e0', 'fill-opacity': 0.6 }
-			},
-			{
-				// OpenMapTiles uses 'place' (singular), not 'places'
-				id: 'place-labels',
-				type: 'symbol' as const,
-				source: 'basemap',
-				'source-layer': 'place',
-				layout: {
-					'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
-					'text-size': 12,
-					'text-font': ['Open Sans Regular', 'Arial Unicode MS Regular']
-				},
-				paint: { 'text-color': '#5f6d66', 'text-halo-color': '#fff', 'text-halo-width': 1 }
-			},
-			{
-				id: 'road-labels',
-				type: 'symbol' as const,
-				source: 'basemap',
-				'source-layer': 'transportation_name',
-				layout: {
-					'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
-					'text-size': 11,
-					'text-font': ['Open Sans Regular', 'Arial Unicode MS Regular'],
-					'symbol-placement': 'line'
-				},
-				paint: { 'text-color': '#5f6d66', 'text-halo-color': '#fff', 'text-halo-width': 1 }
-			},
-			// Missing Polygon & Line Layers
-			{
-				id: 'park',
-				type: 'fill' as const,
-				source: 'basemap',
-				'source-layer': 'park', //[cite: 1]
-				paint: { 'fill-color': '#d8e8c8' }
-			},
-			{
-				id: 'waterway',
-				type: 'line' as const,
-				source: 'basemap',
-				'source-layer': 'waterway', //[cite: 1]
-				paint: { 'line-color': '#a0c8d8', 'line-width': 1 }
-			},
-			{
-				id: 'aeroway',
-				type: 'line' as const,
-				source: 'basemap',
-				'source-layer': 'aeroway', //[cite: 1]
-				paint: { 'line-color': '#d0d0d0', 'line-width': 3 }
-			},
-			{
-				id: 'boundary',
-				type: 'line' as const,
-				source: 'basemap',
-				'source-layer': 'boundary', //[cite: 1]
-				paint: { 'line-color': '#9e9e9e', 'line-width': 1, 'line-dasharray': [2, 2] }
-			},
-
-			// Missing Symbol (Label) Layers
-			{
-				id: 'water-labels',
-				type: 'symbol' as const,
-				source: 'basemap',
-				'source-layer': 'water_name', //[cite: 1]
-				layout: {
-					'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
-					'text-size': 11,
-					'text-font': ['Open Sans Regular', 'Arial Unicode MS Regular'],
-					'symbol-placement': 'line'
-				},
-				paint: { 'text-color': '#3f6c82' }
-			},
-			{
-				id: 'poi-labels',
-				type: 'symbol' as const,
-				source: 'basemap',
-				'source-layer': 'poi',
-				layout: {
-					'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
-					'text-size': 10,
-					'text-font': ['Open Sans Regular', 'Arial Unicode MS Regular']
-				},
-				paint: { 'text-color': '#666' }
-			},
-			{
-				id: 'housenumber-labels',
-				type: 'symbol' as const,
-				source: 'basemap',
-				'source-layer': 'housenumber',
-				layout: {
-					'text-field': ['get', 'housenumber'],
-					'text-size': 9,
-					'text-font': ['Open Sans Regular', 'Arial Unicode MS Regular']
-				},
-				paint: { 'text-color': '#888' }
-			},
-			{
-				id: 'mountain-peak-labels',
-				type: 'symbol' as const,
-				source: 'basemap',
-				'source-layer': 'mountain_peak',
-				layout: {
-					'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
-					'text-size': 11,
-					'text-font': ['Open Sans Italic', 'Arial Unicode MS Regular']
-				},
-				paint: { 'text-color': '#444', 'text-halo-color': '#fff', 'text-halo-width': 1 }
-			},
-			{
-				id: 'aerodrome-labels',
-				type: 'symbol' as const,
-				source: 'basemap',
-				'source-layer': 'aerodrome_label',
-				layout: {
-					'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
-					'text-size': 12,
-					'text-font': ['Open Sans Bold', 'Arial Unicode MS Regular']
-				},
-				paint: { 'text-color': '#333', 'text-halo-color': '#fff', 'text-halo-width': 1 }
-			}
-		];
 	}
 </script>
 
