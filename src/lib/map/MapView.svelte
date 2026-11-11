@@ -74,13 +74,16 @@
 	let map: MapLibreMap | null = null;
 	let mapReady = $state(false);
 	let userMarker = $state.raw<Marker | null>(null);
-	let userCone: HTMLElement | null = null;
+	let userCone = $state.raw<HTMLElement | null>(null);
 	let parkingMarkers: Marker[] = [];
 	let hasFlewToUser = false;
 	let markerOnMap = false;
 	let lastFitToken = 0;
 
 	const ROUTE_SOURCE = 'active-route';
+
+	// Flip to true to show a live on-map readout of heading / speed / applied rotation
+	const DEBUG = true;
 
 	const PMTILES_URL =
 		import.meta.env.VITE_PMTILES_URL ?? 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles';
@@ -207,10 +210,47 @@
 	});
 
 	// ── Rotate the heading cone ───────────────────────────────────────────
+	// Use the live GPS/mock heading from the location store so the cone turns on
+	// every screen. The `heading` prop is only non-zero on the record screen,
+	// which drives it explicitly; prefer it when set, else follow location.
+	//
+	// Rotation is driven through MapLibre's own Marker.setRotation() (with the
+	// marker's rotationAlignment: 'map'), NOT by hand-rotating an inner SVG
+	// group — MapLibre rewrites the marker's transform every frame, so a child
+	// transform gets visually overridden (the marker moves but never turns).
+	// The centre dot is radially symmetric, so rotating the whole marker only
+	// visibly turns the cone. Smoothing eases an accumulated, UNWRAPPED angle so
+	// we always turn the short way (350°→10° is +20°, never −340°).
+	let coneAngle = 0; // current (rendered) angle, unwrapped
+	let coneTarget = 0; // latest unwrapped target angle
+	let coneRaf: number | null = null;
+	let dbgApplied = $state(0); // last rotation applied to the marker (for DEBUG readout)
+
+	function applyConeAngle() {
+		userMarker?.setRotation(coneAngle);
+		dbgApplied = coneAngle;
+	}
+
+	function animateCone() {
+		const diff = coneTarget - coneAngle;
+		if (Math.abs(diff) < 0.5) {
+			coneAngle = coneTarget;
+			applyConeAngle();
+			coneRaf = null;
+			return;
+		}
+		coneAngle += diff * 0.2; // ease toward target
+		applyConeAngle();
+		coneRaf = requestAnimationFrame(animateCone);
+	}
+
 	$effect(() => {
-		if (!userCone) return;
-		const cone = userCone.querySelector('.cone-group');
-		if (cone) cone.setAttribute('transform', `rotate(${heading})`);
+		if (!userMarker) return;
+		const target = heading || location.heading;
+		// advance the unwrapped target by the shortest signed delta
+		const delta = ((((target - coneTarget) % 360) + 540) % 360) - 180;
+		coneTarget += delta;
+		if (coneRaf == null) coneRaf = requestAnimationFrame(animateCone);
 	});
 
 	// ── Draw / clear the active route line ────────────────────────────────
@@ -265,6 +305,7 @@
 	onDestroy(() => {
 		for (const m of parkingMarkers) m.remove();
 		parkingMarkers = [];
+		if (coneRaf != null) cancelAnimationFrame(coneRaf);
 		map?.remove();
 		map = null;
 	});
@@ -289,6 +330,17 @@
 
 <div class="map">
 	<div id="map-container" class="canvas"></div>
+
+	<!-- Live debug readout — toggled by the DEBUG constant above. -->
+	{#if DEBUG}
+		<div class="dbg">
+			mode: {location.mode}<br />
+			prop heading: {heading.toFixed(1)}<br />
+			loc heading: {location.heading.toFixed(1)}<br />
+			speed: {location.speed.toFixed(2)} m/s<br />
+			applied rot: {dbgApplied.toFixed(1)}°
+		</div>
+	{/if}
 
 	<!-- Legacy SVG overlay (still rendered but visually behind the map container) -->
 	{#if overlay}
@@ -342,6 +394,22 @@
 		inset: 0;
 		pointer-events: none;
 		opacity: 0; /* Hidden once map is live — overlays migrate to map layers next */
+	}
+	/* TEMP DEBUG readout — remove once the cone rotation is confirmed. */
+	.dbg {
+		position: absolute;
+		top: var(--sp-3);
+		left: var(--sp-3);
+		z-index: 40;
+		padding: 6px 8px;
+		border-radius: 8px;
+		background: rgb(0 0 0 / 0.72);
+		color: #fff;
+		font:
+			600 11px/1.35 ui-monospace,
+			monospace;
+		pointer-events: none;
+		white-space: nowrap;
 	}
 
 	/* MapLibre marker styling */
