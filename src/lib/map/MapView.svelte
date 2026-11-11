@@ -32,6 +32,8 @@
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
+	import { createNavMarkerElement } from './userMarker.ts';
+	import { nearestIndex } from '#lib/geo.ts';
 	import './bikeMarker.css';
 
 	// Provide Vite's bundled worker URL to MapLibre
@@ -75,15 +77,22 @@
 	let mapReady = $state(false);
 	let userMarker = $state.raw<Marker | null>(null);
 	let userCone = $state.raw<HTMLElement | null>(null);
+	let navEl: HTMLElement | null = null; // big arrow marker element (nav mode)
 	let parkingMarkers: Marker[] = [];
 	let hasFlewToUser = false;
 	let markerOnMap = false;
 	let lastFitToken = 0;
+	let lastNavCameraToken = 0;
 
 	const ROUTE_SOURCE = 'active-route';
+	const DONE_SOURCE = 'done-route'; // traversed portion, greyed in nav mode
 
 	// Flip to true to show a live on-map readout of heading / speed / applied rotation
-	const DEBUG = true;
+	const DEBUG = false;
+
+	/** Tilted, zoomed-in camera for the on-the-ground navigation feel. */
+	const NAV_PITCH = 55;
+	const NAV_ZOOM = 17.5;
 
 	const PMTILES_URL =
 		import.meta.env.VITE_PMTILES_URL ?? 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles';
@@ -140,6 +149,12 @@
 				type: 'geojson',
 				data: { type: 'FeatureCollection', features: [] }
 			});
+			// Separate source for the already-ridden portion (nav mode), so we can
+			// grey it out independently of the remaining route ahead.
+			map.addSource(DONE_SOURCE, {
+				type: 'geojson',
+				data: { type: 'FeatureCollection', features: [] }
+			});
 			// Casing underneath, brand-coloured line on top (reads well over the basemap).
 			map.addLayer({
 				id: 'route-casing',
@@ -155,12 +170,25 @@
 				layout: { 'line-cap': 'round', 'line-join': 'round' },
 				paint: { 'line-color': '#17845a', 'line-width': 5 }
 			});
+			// Traversed portion, drawn on top so it visibly greys out the route
+			// behind the rider as they progress.
+			map.addLayer({
+				id: 'route-done',
+				type: 'line',
+				source: DONE_SOURCE,
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: { 'line-color': '#9aa5a0', 'line-width': 5, 'line-opacity': 0.9 }
+			});
 
-			// Create the user location marker (blue dot + heading cone)
+			// Create the user location marker. It holds BOTH visuals and we toggle
+			// a `.nav` class to switch between them:
+			//  - the small heading cone (planning)
+			//  - the big arrow puck (navigation)
+			// Rotation (setRotation) spins whichever is visible around the fix.
 			userCone = document.createElement('div');
 			userCone.className = 'user-cone';
 			userCone.innerHTML = `
-				<svg width="56" height="56" viewBox="-20 -20 40 40" aria-hidden="true">
+				<svg class="cone-svg" width="56" height="56" viewBox="-20 -20 40 40" aria-hidden="true">
 					<g class="cone-group">
 						<path d="M0 0 L-7 -16 A18 18 0 0 1 7 -16 Z" fill="var(--rider)" opacity="0.18" />
 					</g>
@@ -168,6 +196,8 @@
 					<circle r="2.5" fill="var(--rider)" />
 				</svg>
 			`;
+			navEl = createNavMarkerElement();
+			userCone.appendChild(navEl);
 
 			userMarker = new Marker({ element: userCone, rotationAlignment: 'map' });
 			// GPS may have already fired before the map finished loading.
@@ -201,12 +231,71 @@
 				userMarker.addTo(map);
 				markerOnMap = true;
 			}
-			// Fly to the user only on the first position fix
-			if (!hasFlewToUser) {
+			// Fly to the user only on the first position fix (planning only; the
+			// nav follow-camera below owns the camera once a ride is underway).
+			if (!hasFlewToUser && !mapView.navigating) {
 				map.flyTo({ center: pos, zoom: 16, duration: 800 });
 				hasFlewToUser = true;
 			}
 		}
+	});
+
+	// ── Navigation: progress + tilted follow-camera ───────────────────────
+	// While navigating, advance progress along the route (monotonic — never
+	// backwards) and keep the camera locked over the rider: tilted, zoomed, and
+	// turned to the rider's heading so it feels like you're on the ground. The
+	// user can still drag/rotate between fixes; the next fix re-centres.
+	$effect(() => {
+		const pos = location.position;
+		const navigating = mapView.navigating;
+		const route = mapView.route;
+		if (!map || !navigating || !route) return;
+		const coords = route.coordinates;
+		if (pos && coords.length > 1) {
+			// Only ever move forward along the line.
+			const idx = nearestIndex(coords, pos);
+			if (idx > mapView.progressIndex) mapView.progressIndex = idx;
+		}
+		map.easeTo({
+			center: pos ?? map.getCenter(),
+			bearing: location.heading,
+			pitch: NAV_PITCH,
+			zoom: Math.max(map.getZoom(), NAV_ZOOM),
+			duration: 600
+		});
+	});
+
+	// Toggle the marker between the planning cone and the big arrow puck, and
+	// frame the rider + route start when a ride begins.
+	$effect(() => {
+		// Read reactive deps FIRST so the effect re-runs when they change, even
+		// if the map/marker guard below bailed out on the initial pass.
+		const nav = mapView.navigating;
+		const camToken = mapView.navCameraToken;
+		if (!map || !userMarker) return;
+		userMarker.getElement().classList.toggle('nav', nav);
+
+		if (nav && camToken !== lastNavCameraToken) {
+			lastNavCameraToken = camToken;
+			const pos = location.position;
+			const coords = mapView.route?.coordinates ?? [];
+			if (pos && coords.length > 1) {
+				// Frame the rider and the first stretch of the route ahead.
+				const ahead = coords.slice(0, Math.min(coords.length, 12));
+				const bounds = ahead.reduce((b, c) => b.extend(c), new LngLatBounds(pos, pos));
+				map.fitBounds(bounds, {
+					padding: { top: 120, bottom: 300, left: 60, right: 60 },
+					pitch: NAV_PITCH,
+					bearing: location.heading,
+					maxZoom: NAV_ZOOM,
+					duration: 700
+				});
+			} else if (pos) {
+				map.easeTo({ center: pos, pitch: NAV_PITCH, zoom: NAV_ZOOM, duration: 700 });
+			}
+		}
+		// Leaving nav mode: flatten the camera back to top-down.
+		if (!nav) map.easeTo({ pitch: 0, duration: 400 });
 	});
 
 	// ── Rotate the heading cone ───────────────────────────────────────────
@@ -257,7 +346,8 @@
 	$effect(() => {
 		if (!mapReady || !map) return;
 		const src = map.getSource(ROUTE_SOURCE) as GeoJSONSource | undefined;
-		if (!src) return;
+		const doneSrc = map.getSource(DONE_SOURCE) as GeoJSONSource | undefined;
+		if (!src || !doneSrc) return;
 
 		if (route && route.coordinates.length > 1) {
 			src.setData({
@@ -265,10 +355,26 @@
 				properties: {},
 				geometry: { type: 'LineString', coordinates: route.coordinates }
 			});
+
+			// Grey the traversed portion while navigating. We draw coords[0..idx]
+			// as the "done" line on top; outside nav mode it's empty.
+			const idx = mapView.navigating ? mapView.progressIndex : 0;
+			const done = idx > 0 ? route.coordinates.slice(0, idx + 1) : [];
+			doneSrc.setData(
+				done.length > 1
+					? {
+							type: 'Feature',
+							properties: {},
+							geometry: { type: 'LineString', coordinates: done }
+						}
+					: { type: 'FeatureCollection', features: [] }
+			);
+
 			// Only re-fit the viewport when the caller asks for it (a new
 			// destination). Reroutes to a parking spot bump nothing, so the map
-			// keeps the rider's current zoom/position.
-			if (fitToken !== lastFitToken) {
+			// keeps the rider's current zoom/position. The nav follow-camera owns
+			// the camera during a ride, so skip the planning fit then.
+			if (fitToken !== lastFitToken && !mapView.navigating) {
 				lastFitToken = fitToken;
 				const bounds = route.coordinates.reduce(
 					(b, c) => b.extend(c),
@@ -281,6 +387,7 @@
 			}
 		} else {
 			src.setData({ type: 'FeatureCollection', features: [] });
+			doneSrc.setData({ type: 'FeatureCollection', features: [] });
 		}
 	});
 
@@ -418,6 +525,33 @@
 	}
 	:global(.user-cone svg) {
 		display: block;
+	}
+	/* The big nav arrow lives inside the same marker element; show only the
+	   relevant visual for the mode. Default (planning): cone only. */
+	:global(.user-nav-marker) {
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		width: 48px;
+		height: 48px;
+		transform: translate(-50%, -50%);
+		display: none;
+		pointer-events: none;
+	}
+	:global(.user-cone.nav .cone-svg) {
+		display: none;
+	}
+	:global(.user-cone.nav .user-nav-marker) {
+		display: block;
+	}
+	:global(.user-nav-marker .puck) {
+		fill: var(--rider);
+		stroke: var(--surface);
+		stroke-width: 3;
+	}
+	:global(.user-nav-marker .arrow) {
+		fill: var(--surface);
+		color: var(--surface);
 	}
 
 	.ctrl,

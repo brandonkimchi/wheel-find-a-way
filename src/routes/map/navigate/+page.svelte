@@ -4,20 +4,25 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onDestroy, untrack } from 'svelte';
-	import { Bike, Flame, ParkingSquare, X } from '@lucide/svelte';
+	import { Bike, Flame, ParkingSquare, Play, X, ChevronLeft, Square } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import RecentItem from '#lib/components/RecentItem.svelte';
+	import Button from '#lib/components/Button.svelte';
 	import { RECENT_PLACES } from '#lib/mocks/data.ts';
 	import { DEFAULT_ORIGIN, PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
 	import { fetchRoute } from '#lib/services/routing.ts';
 	import { fetchBikeParking } from '#lib/services/bikeParking.ts';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
+	import { maneuverIcon } from '#lib/map/maneuverIcon.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import type { Place } from '#lib/types.ts';
+
+	/** Flip to true to replay the planned route as fake GPS (test nav from a chair). */
+	const SIMULATE = false;
 
 	let query = $state('');
 	let planning = $state(false);
@@ -114,6 +119,59 @@
 		else if (v.trim()) toast.show(`No preset match for “${v.trim()}” yet`);
 	}
 
+	// ── Navigation mode ──────────────────────────────────────────────────────
+	/** The step the rider is currently on, derived from progress along the line. */
+	const currentStepIndex = $derived.by(() => {
+		const route = mapView.route;
+		if (!route) return 0;
+		const p = mapView.progressIndex;
+		// Last step whose startIndex we've already reached.
+		let i = 0;
+		for (let s = 0; s < route.steps.length; s++) {
+			if (route.steps[s].startIndex <= p) i = s;
+			else break;
+		}
+		return i;
+	});
+	const currentStep = $derived(mapView.route?.steps[currentStepIndex] ?? null);
+
+	/** Begin the ride: nav mode, tilted follow-camera, big arrow marker. */
+	function startNavigation() {
+		if (!mapView.route) return;
+		mapView.startNavigation();
+		// Dev-only: replay the route line as fake GPS so you can test from a chair.
+		if (SIMULATE) location.startMock(mapView.route.coordinates);
+	}
+
+	/** End the ride and return to the planned-route view. */
+	function endNavigation() {
+		mapView.stopNavigation();
+		if (SIMULATE) {
+			location.stop();
+			location.startGps();
+		}
+	}
+
+	/** Back out of a parking reroute to the plain destination route. */
+	function backToDestination() {
+		if (!destination) return;
+		mapView.selectedParking = null; // the $effect resets lastRoutedParking
+		planTo(destination);
+	}
+
+	/** Show bike parking near the rider right now, with no route planned yet. */
+	async function parkingNearMe() {
+		const here = location.position ?? DEFAULT_ORIGIN.coord;
+		try {
+			mapView.parking = await fetchBikeParking(here);
+			mapView.selectedParking = null;
+			toast.show('Showing bike parking near you — tap one to route there');
+		} catch (e) {
+			console.error('Nearby parking lookup failed:', e);
+			toast.show('Could not load nearby bike parking');
+		}
+	}
+
 	function reset() {
 		destination = null;
 		query = '';
@@ -121,11 +179,52 @@
 	}
 
 	// Leaving the Navigate screen clears the map overlays it added.
-	onDestroy(() => mapView.clear());
+	onDestroy(() => {
+		if (SIMULATE && mapView.navigating) {
+			location.stop();
+			location.startGps();
+		}
+		mapView.clear();
+	});
 </script>
 
 <Panel>
-	{#if destination}
+	{#if mapView.navigating && mapView.route}
+		<!-- ── Navigating: turn-by-turn directions ─────────────────────── -->
+		<div class="nav-head">
+			{#if currentStep}
+				{@const Icon = maneuverIcon(currentStep.maneuver)}
+				<div class="turn-icon"><Icon size={28} /></div>
+				<div class="turn-text">
+					<span class="instruction">{currentStep.instruction}</span>
+					<span class="turn-dist">{formatDistance(currentStep.distance)}</span>
+				</div>
+			{/if}
+			<button class="end" type="button" aria-label="End navigation" onclick={endNavigation}>
+				<Square size={16} /> End
+			</button>
+		</div>
+
+		<p class="summary">
+			<strong>{formatDistance(mapView.route.distance)}</strong>
+			· {formatDuration(mapView.route.duration)}
+		</p>
+
+		<h3>Directions</h3>
+		<ol class="steps">
+			{#each mapView.route.steps as step, i (i)}
+				{@const Icon = maneuverIcon(step.maneuver)}
+				<li class="step" class:done={i < currentStepIndex} class:current={i === currentStepIndex}>
+					<Icon size={18} />
+					<span class="step-text">{step.instruction}</span>
+					{#if step.distance > 0}
+						<span class="step-dist">{formatDistance(step.distance)}</span>
+					{/if}
+				</li>
+			{/each}
+		</ol>
+	{:else if destination}
+		<!-- ── Planned route: summary, start, parking ──────────────────── -->
 		<div class="plan-head">
 			<div>
 				<span class="to-label">Route to</span>
@@ -144,11 +243,23 @@
 					>{mapView.route.source === 'onemap' ? 'OneMap' : mapView.route.source}</span
 				>
 			</p>
+			<div class="start">
+				<Button block disabled={planning} onclick={startNavigation}>
+					<Play size={18} /> Start navigation
+				</Button>
+			</div>
 		{:else if planning}
 			<p class="summary muted">Planning your ride…</p>
 		{/if}
 
-		<h3><ParkingSquare size={18} /> Bike parking near {destination.name}</h3>
+		<h3>
+			<ParkingSquare size={18} /> Bike parking near {destination.name}
+			{#if mapView.selectedParking != null}
+				<button class="back-parking" type="button" onclick={backToDestination}>
+					<ChevronLeft size={16} /> Back to route
+				</button>
+			{/if}
+		</h3>
 		<ul class="parking">
 			{#each mapView.parking as spot, i (spot.description + i)}
 				<li>
@@ -174,6 +285,7 @@
 			{/each}
 		</ul>
 	{:else}
+		<!-- ── Idle: search + recent + parking near me ─────────────────── -->
 		<SearchBar
 			placeholder="Where to?"
 			bind:value={query}
@@ -182,11 +294,7 @@
 		/>
 
 		<div class="chips">
-			<Chip
-				label="Bike-Sharing"
-				icon={Bike}
-				onclick={() => toast.show('Bike-sharing nearby coming soon')}
-			/>
+			<Chip label="Parking near me" icon={ParkingSquare} onclick={parkingNearMe} />
 			<Chip
 				label="Popular Spots"
 				icon={Flame}
@@ -216,6 +324,11 @@
 		gap: var(--sp-2);
 		margin: var(--sp-3) 0;
 		overflow-x: auto;
+		scrollbar-width: none; /* Firefox */
+		-ms-overflow-style: none; /* legacy Edge/IE */
+	}
+	.chips::-webkit-scrollbar {
+		display: none; /* Chrome/Safari */
 	}
 	h3 {
 		display: flex;
@@ -312,5 +425,102 @@
 	.meta {
 		color: var(--text-muted);
 		font-size: var(--fs-sm);
+	}
+
+	/* ── Start button ───────────────────────────────────────────────── */
+	.start {
+		margin: var(--sp-2) 0 var(--sp-3);
+	}
+
+	/* ── Parking section back button ────────────────────────────────── */
+	h3 .back-parking {
+		margin-left: auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		padding: 2px var(--sp-2);
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		font-size: var(--fs-xs);
+		font-weight: 700;
+		cursor: pointer;
+	}
+
+	/* ── Navigating: directions ─────────────────────────────────────── */
+	.nav-head {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-3);
+		margin-top: var(--sp-1);
+	}
+	.turn-icon {
+		flex: none;
+		width: 48px;
+		height: 48px;
+		display: grid;
+		place-items: center;
+		border-radius: var(--radius);
+		background: var(--accent-soft);
+		color: var(--accent);
+	}
+	.turn-text {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+	.turn-text .instruction {
+		font-weight: 800;
+		font-size: var(--fs-md);
+	}
+	.turn-dist {
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+	}
+	.end {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: var(--sp-1);
+		padding: var(--sp-1) var(--sp-3);
+		border: none;
+		border-radius: 999px;
+		background: var(--danger);
+		color: #fff;
+		font-weight: 700;
+		font-size: var(--fs-sm);
+		cursor: pointer;
+	}
+	.steps {
+		list-style: none;
+		margin: var(--sp-2) 0 0;
+		padding: 0;
+	}
+	.step {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		padding: var(--sp-2) 0;
+		border-bottom: 1.5px solid var(--border);
+		color: var(--text);
+	}
+	.step-text {
+		flex: 1;
+		min-width: 0;
+	}
+	.step-dist {
+		flex: none;
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+	}
+	.step.done {
+		color: var(--text-muted);
+		opacity: 0.55;
+	}
+	.step.current {
+		font-weight: 800;
+		color: var(--accent);
 	}
 </style>
