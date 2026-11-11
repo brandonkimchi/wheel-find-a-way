@@ -5,7 +5,7 @@ import type { BikeParking, LngLat } from '#lib/types.ts';
 import type { RequestHandler } from './$types';
 
 /** Most parking spots to return — enough to be useful, few enough to stay readable on the map. */
-const MAX_SPOTS = 12;
+const MAX_SPOTS = 10;
 
 /**
  * GET /api/bike-parking?lat=&lng=&dist=  →  BikeParking[]
