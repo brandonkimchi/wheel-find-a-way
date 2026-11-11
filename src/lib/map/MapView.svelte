@@ -14,9 +14,11 @@
 	import {
 		Map as MapLibreMap,
 		Marker,
+		LngLatBounds,
 		addProtocol,
 		setWorkerUrl,
-		type ErrorEvent
+		type ErrorEvent,
+		type GeoJSONSource
 	} from 'maplibre-gl';
 	import maplibreglWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 	import 'maplibre-gl/dist/maplibre-gl.css';
@@ -27,6 +29,9 @@
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
+	import type { BikeParking, Route } from '#lib/types.ts';
+	import { createParkingMarker } from './bikeMarker.ts';
+	import './bikeMarker.css';
 
 	// Provide Vite's bundled worker URL to MapLibre
 	setWorkerUrl(maplibreglWorker);
@@ -34,18 +39,41 @@
 	interface Props {
 		/** rider heading in degrees (0 = north) — rotates the view cone */
 		heading?: number;
+		/** route to draw as a line layer on the map */
+		route?: Route | null;
+		/** bumped by the caller when the map should re-fit its viewport to the route */
+		fitToken?: number;
+		/** bike-parking spots to drop as markers */
+		parking?: BikeParking[];
+		/** index of the highlighted parking spot in `parking` */
+		selectedParking?: number | null;
+		/** called when the user taps a parking marker */
+		onParkingSelect?: (index: number) => void;
 		/** SVG content drawn on the map (rider-centred coordinates, legacy) */
 		overlay?: Snippet;
 	}
 
-	let { heading = 0, overlay }: Props = $props();
+	let {
+		heading = 0,
+		route = null,
+		fitToken = 0,
+		parking = [],
+		selectedParking = null,
+		onParkingSelect,
+		overlay
+	}: Props = $props();
 	let reportOpen = $state(false);
 
 	let map: MapLibreMap | null = null;
+	let mapReady = $state(false);
 	let userMarker = $state.raw<Marker | null>(null);
 	let userCone: HTMLElement | null = null;
+	let parkingMarkers: Marker[] = [];
 	let hasFlewToUser = false;
 	let markerOnMap = false;
+	let lastFitToken = 0;
+
+	const ROUTE_SOURCE = 'active-route';
 
 	const PMTILES_URL =
 		import.meta.env.VITE_PMTILES_URL ?? 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles';
@@ -96,6 +124,28 @@
 		// but keep the attribution control visible (required by PMTiles/OSM licence)
 		map.on('load', () => {
 			if (!map) return;
+
+			// Empty GeoJSON source for the active route; we update its data reactively.
+			map.addSource(ROUTE_SOURCE, {
+				type: 'geojson',
+				data: { type: 'FeatureCollection', features: [] }
+			});
+			// Casing underneath, brand-coloured line on top (reads well over the basemap).
+			map.addLayer({
+				id: 'route-casing',
+				type: 'line',
+				source: ROUTE_SOURCE,
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.9 }
+			});
+			map.addLayer({
+				id: 'route-line',
+				type: 'line',
+				source: ROUTE_SOURCE,
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: { 'line-color': '#17845a', 'line-width': 5 }
+			});
+
 			// Create the user location marker (blue dot + heading cone)
 			userCone = document.createElement('div');
 			userCone.className = 'user-cone';
@@ -118,6 +168,9 @@
 				markerOnMap = true;
 				hasFlewToUser = true;
 			}
+
+			// Signal that layers/markers can now be synced from props.
+			mapReady = true;
 		});
 
 		map.on('error', (e: ErrorEvent) => {
@@ -153,7 +206,58 @@
 		if (cone) cone.setAttribute('transform', `rotate(${heading})`);
 	});
 
+	// ── Draw / clear the active route line ────────────────────────────────
+	$effect(() => {
+		if (!mapReady || !map) return;
+		const src = map.getSource(ROUTE_SOURCE) as GeoJSONSource | undefined;
+		if (!src) return;
+
+		if (route && route.coordinates.length > 1) {
+			src.setData({
+				type: 'Feature',
+				properties: {},
+				geometry: { type: 'LineString', coordinates: route.coordinates }
+			});
+			// Only re-fit the viewport when the caller asks for it (a new
+			// destination). Reroutes to a parking spot bump nothing, so the map
+			// keeps the rider's current zoom/position.
+			if (fitToken !== lastFitToken) {
+				lastFitToken = fitToken;
+				const bounds = route.coordinates.reduce(
+					(b, c) => b.extend(c),
+					new LngLatBounds(route.coordinates[0], route.coordinates[0])
+				);
+				map.fitBounds(bounds, {
+					padding: { top: 60, bottom: 260, left: 40, right: 40 },
+					duration: 700
+				});
+			}
+		} else {
+			src.setData({ type: 'FeatureCollection', features: [] });
+		}
+	});
+
+	// ── Bike-parking markers ──────────────────────────────────────────────
+	$effect(() => {
+		if (!mapReady || !map) return;
+		// Rebuild markers whenever the parking list or selection changes.
+		for (const m of parkingMarkers) m.remove();
+		parkingMarkers = [];
+
+		parking.forEach((spot: BikeParking, i: number) => {
+			const marker = createParkingMarker({
+				spot,
+				selected: i === selectedParking,
+				onSelect: () => onParkingSelect?.(i)
+			});
+			marker.addTo(map!);
+			parkingMarkers.push(marker);
+		});
+	});
+
 	onDestroy(() => {
+		for (const m of parkingMarkers) m.remove();
+		parkingMarkers = [];
 		map?.remove();
 		map = null;
 	});

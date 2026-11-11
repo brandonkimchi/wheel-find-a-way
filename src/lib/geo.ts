@@ -48,6 +48,48 @@ export function nearestIndex(line: LngLat[], p: LngLat): number {
 	return best;
 }
 
+/**
+ * Decode a Google/OSRM-style encoded polyline into `LngLat[]`.
+ *
+ * OneMap's `route_geometry` is an encoded polyline at precision 5, with pairs
+ * stored as (lat, lng). We return the repo's `[lng, lat]` order so the result
+ * drops straight into MapLibre / GeoJSON.
+ */
+export function decodePolyline(encoded: string, precision = 5): LngLat[] {
+	const factor = 10 ** precision;
+	const out: LngLat[] = [];
+	let index = 0;
+	let lat = 0;
+	let lng = 0;
+
+	while (index < encoded.length) {
+		let result = 0;
+		let shift = 0;
+		let byte: number;
+		// latitude
+		do {
+			byte = encoded.charCodeAt(index++) - 63;
+			result |= (byte & 0x1f) << shift;
+			shift += 5;
+		} while (byte >= 0x20);
+		lat += result & 1 ? ~(result >> 1) : result >> 1;
+
+		result = 0;
+		shift = 0;
+		// longitude
+		do {
+			byte = encoded.charCodeAt(index++) - 63;
+			result |= (byte & 0x1f) << shift;
+			shift += 5;
+		} while (byte >= 0x20);
+		lng += result & 1 ? ~(result >> 1) : result >> 1;
+
+		out.push([lng / factor, lat / factor]);
+	}
+
+	return out;
+}
+
 export function formatDistance(m: number): string {
 	if (m < 1000) return `${Math.round(m / 10) * 10} m`;
 	return `${(m / 1000).toFixed(m < 10_000 ? 1 : 0)} km`;

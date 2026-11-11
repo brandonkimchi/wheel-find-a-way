@@ -17,5 +17,12 @@
 	let { children }: { children: Snippet } = $props();
 </script>
 
-<MapView heading={mapView.heading} />
+<MapView
+	heading={mapView.heading}
+	route={mapView.route}
+	fitToken={mapView.fitToken}
+	parking={mapView.parking}
+	selectedParking={mapView.selectedParking}
+	onParkingSelect={(i) => (mapView.selectedParking = i)}
+/>
 {@render children()}

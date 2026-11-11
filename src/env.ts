@@ -9,5 +9,15 @@ export const variables = defineEnvVars({
 		description: 'OpenRouteService API key. Leave unset to use the mock router.',
 		// returning undefined makes it optional
 		schema: (value) => value || undefined
+	},
+	ONEMAP_KEY: {
+		description:
+			'OneMap API token (JWT) for real Singapore cycling routes. Leave unset to use the mock router.',
+		schema: (value) => value || undefined
+	},
+	LTA_KEY: {
+		description:
+			'LTA DataMall AccountKey for the Bicycle Parking dataset. Leave unset to use mock parking spots.',
+		schema: (value) => value || undefined
 	}
 });
