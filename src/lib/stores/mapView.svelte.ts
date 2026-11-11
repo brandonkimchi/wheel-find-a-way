@@ -35,6 +35,14 @@ class MapViewStore {
 	/** Index of the highlighted parking spot in `parking`, or null. */
 	selectedParking = $state<number | null>(null);
 
+	/**
+	 * Bottom-panel sheet state, published by Panel so the map controls (compass,
+	 * recenter, Report) can sit just above the panel and hide when it's full.
+	 */
+	panelSnap = $state<'collapsed' | 'default' | 'full'>('default');
+	/** Live panel height as a fraction (0–1) of the map area, updated during drag. */
+	panelFraction = $state(0.55);
+
 	/** Clear everything the Navigate flow put on the map. */
 	clear() {
 		this.route = null;

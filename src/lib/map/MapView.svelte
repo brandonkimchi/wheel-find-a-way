@@ -28,6 +28,7 @@
 	import { buildBasemapLayers } from './mapStyles.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
+	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
@@ -63,6 +64,12 @@
 		overlay
 	}: Props = $props();
 	let reportOpen = $state(false);
+
+	// The compass/recenter/Report controls float just above the bottom panel at
+	// its collapsed/default heights, and hide once the panel is swiped to full.
+	const controlsVisible = $derived(mapView.panelSnap !== 'full');
+	// Distance from the viewport bottom to the panel's top edge, in %.
+	const controlsBottom = $derived(`calc(${mapView.panelFraction * 100}% + var(--sp-3))`);
 
 	let map: MapLibreMap | null = null;
 	let mapReady = $state(false);
@@ -150,7 +157,7 @@
 			userCone = document.createElement('div');
 			userCone.className = 'user-cone';
 			userCone.innerHTML = `
-				<svg width="40" height="40" viewBox="-20 -20 40 40" aria-hidden="true">
+				<svg width="56" height="56" viewBox="-20 -20 40 40" aria-hidden="true">
 					<g class="cone-group">
 						<path d="M0 0 L-7 -16 A18 18 0 0 1 7 -16 Z" fill="var(--rider)" opacity="0.18" />
 					</g>
@@ -295,13 +302,21 @@
 	</button>
 	<button
 		class="ctrl recenter"
+		class:hidden={!controlsVisible}
+		style="bottom: {controlsBottom}"
 		type="button"
 		aria-label="Recenter on my location"
 		onclick={recenter}
 	>
 		<Navigation size={22} />
 	</button>
-	<button class="report" type="button" onclick={() => (reportOpen = true)}>
+	<button
+		class="report"
+		class:hidden={!controlsVisible}
+		style="bottom: {controlsBottom}"
+		type="button"
+		onclick={() => (reportOpen = true)}
+	>
 		<TriangleAlert size={18} />
 		Report
 	</button>
@@ -348,6 +363,20 @@
 		box-shadow: var(--shadow-sm);
 		cursor: pointer;
 	}
+	/* recenter + Report float above the panel; fade/slide out when it's full */
+	.recenter,
+	.report {
+		transition:
+			bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+			opacity 0.18s,
+			transform 0.18s;
+	}
+	.recenter.hidden,
+	.report.hidden {
+		opacity: 0;
+		transform: translateY(8px);
+		pointer-events: none;
+	}
 	.ctrl {
 		width: var(--tap);
 		height: var(--tap);
@@ -358,7 +387,6 @@
 		border-radius: 50%;
 	}
 	.recenter {
-		bottom: var(--sp-3);
 		left: var(--sp-3);
 		border-radius: var(--radius-sm);
 	}
@@ -366,7 +394,6 @@
 		transform: rotate(-90deg); /* arrow points up-left like the sketch */
 	}
 	.report {
-		bottom: var(--sp-3);
 		right: var(--sp-3);
 		height: 40px;
 		gap: var(--sp-1);
