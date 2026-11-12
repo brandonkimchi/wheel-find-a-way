@@ -3,14 +3,12 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Bike, Flame, Route as RouteIcon } from '@lucide/svelte';
-	import MapView from '#lib/map/MapView.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import RecentItem from '#lib/components/RecentItem.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import { NEARBY_ROUTES, RECENT_ROUTES } from '#lib/mocks/data.ts';
-	import { location } from '#lib/stores/location.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 
 	/** 'browse' = first 2B sketch, 'pick' = second 2B sketch (Nearby routes + Start) */
@@ -25,20 +23,6 @@
 		)
 	);
 
-	// Loops drawn on the map; numbered and selectable once we're picking
-	const mapRoutes = $derived(
-		NEARBY_ROUTES.map((r, i) => ({
-			id: r.id,
-			coordinates: r.coordinates,
-			active: step === 'pick' && r.id === selectedId,
-			label: step === 'pick' ? String(i + 1) : undefined,
-			onclick: () => {
-				step = 'pick';
-				selectedId = r.id;
-			}
-		}))
-	);
-
 	function showNearby() {
 		query = '';
 		step = 'pick';
@@ -49,8 +33,6 @@
 		else goto(resolve('/map'));
 	}
 </script>
-
-<MapView rider={location.position} routes={mapRoutes} fit />
 
 <Panel>
 	{#if step === 'browse'}

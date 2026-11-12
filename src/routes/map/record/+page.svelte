@@ -4,12 +4,12 @@
 	import { resolve } from '$app/paths';
 	import { onDestroy, untrack } from 'svelte';
 	import { ChevronLeft } from '@lucide/svelte';
-	import MapView from '#lib/map/MapView.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import { distance } from '#lib/geo.ts';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import { mockRoute } from '#lib/mocks/mockRoute.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
+	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import type { LngLat } from '#lib/types.ts';
 
@@ -25,14 +25,15 @@
 		metres = 0;
 		trail = [];
 		timer = setInterval(() => elapsed++, 1000);
-		location.position = null;
-		location.startGps();
+		// GPS is managed by the shared map layout — no need to restart it here.
 	}
 
 	function stop() {
 		recording = false;
 		clearInterval(timer);
-		location.stop();
+		// If we fell back to mock mode, hand control back to real GPS so the
+		// persistent map keeps tracking. If GPS was already running, leave it.
+		if (location.mode === 'mock') location.startGps();
 		toast.show(`Ride saved · ${(metres / 1000).toFixed(1)} km in ${clock(elapsed)}`, 3000);
 		trail = [];
 	}
@@ -66,7 +67,10 @@
 
 	onDestroy(() => {
 		clearInterval(timer);
-		location.stop();
+		// Don't stop GPS — the shared map layout owns the GPS lifecycle.
+		// If we were in mock mode, resume real GPS for the persistent map.
+		if (location.mode === 'mock') location.startGps();
+		mapView.heading = 0;
 	});
 
 	function clock(s: number) {
@@ -74,14 +78,12 @@
 		const m = Math.floor((s % 3600) / 60);
 		return [h, m, s % 60].map((n) => String(n).padStart(2, '0')).join(':');
 	}
-</script>
 
-<MapView
-	rider={location.position}
-	heading={recording ? location.heading : 0}
-	{trail}
-	follow={recording}
-/>
+	// Rotate the rider cone on the shared map while recording
+	$effect(() => {
+		mapView.heading = recording ? location.heading : 0;
+	});
+</script>
 
 <Panel handle={false}>
 	<div class="controls">

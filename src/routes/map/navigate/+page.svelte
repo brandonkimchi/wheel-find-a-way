@@ -1,132 +1,191 @@
 <script lang="ts">
-	// 2A. Map View (Navigating) — pick a destination, find bicycle parking, preview the route
+	// 2A. Map View (Navigating) — pick a destination, get a real OneMap cycling
+	// route, and see nearby LTA bike-parking you can re-route to.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { onDestroy } from 'svelte';
-	import { Bike, Flame, ParkingSquare } from '@lucide/svelte';
-	import MapView from '#lib/map/MapView.svelte';
+	import { onDestroy, untrack } from 'svelte';
+	import { Bike, Flame, ParkingSquare, X } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import RecentItem from '#lib/components/RecentItem.svelte';
-	import ParkingItem from '#lib/components/ParkingItem.svelte';
-	import StepList from '#lib/components/StepList.svelte';
-	import Button from '#lib/components/Button.svelte';
-	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import { RECENT_PLACES } from '#lib/mocks/data.ts';
-	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
-	import { fetchParking } from '#lib/services/parking.ts';
+	import { DEFAULT_ORIGIN, PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
 	import { fetchRoute } from '#lib/services/routing.ts';
-	import { searchPlaces } from '#lib/services/search.ts';
+	import { fetchBikeParking } from '#lib/services/bikeParking.ts';
+	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
+	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
-	import type { BikeParking, Place, Route } from '#lib/types.ts';
+	import type { Place } from '#lib/types.ts';
 
-	/** search = first 2A sketch · parking = nearby bicycle parking · route = preview before riding */
-	let view = $state<'search' | 'parking' | 'route'>('search');
 	let query = $state('');
-	let loading = $state<string | null>(null);
-	let results = $state<Place[]>([]);
-	let parking = $state<BikeParking[]>([]);
-	let route = $state<Route | null>(null);
-
-	// Where we are: real GPS when the phone gives it, else the demo origin.
-	location.startGps();
-	onDestroy(() => location.stop());
-	const origin = $derived<Place>(
-		location.position && !location.error
-			? { name: 'My location', coord: location.position }
-			: DEFAULT_ORIGIN
-	);
+	let planning = $state(false);
+	/** the destination we planned a route to (null = idle, showing search) */
+	let destination = $state<Place | null>(null);
 
 	const recent = $derived(
 		RECENT_PLACES.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()))
 	);
 
-	const SOURCE_LABEL: Record<string, string> = {
-		mock: 'demo route',
-		onemap: 'OneMap',
-		openrouteservice: 'OpenRouteService',
-		lta: 'LTA DataMall',
-		osm: 'OpenStreetMap'
-	};
+	/** Where the ride starts: live GPS if we have it, else the demo origin. */
+	function startPlace(): Place {
+		return location.position ? { name: 'My location', coord: location.position } : DEFAULT_ORIGIN;
+	}
 
-	async function search(text: string) {
-		const q = text.trim();
-		if (!q) return;
-		loading = 'Searching…';
+	/** Look up a typed query against the recent places and preset destinations. */
+	function resolveQuery(q: string): Place | null {
+		const needle = q.trim().toLowerCase();
+		const recentMatch = RECENT_PLACES.find((p) => p.name.toLowerCase().includes(needle));
+		if (recentMatch) return { name: recentMatch.name, coord: recentMatch.coord };
+		return PRESET_DESTINATIONS.find((p) => p.name.toLowerCase().includes(needle)) ?? null;
+	}
+
+	async function planTo(dest: Place) {
+		planning = true;
+		destination = dest;
+		lastRoutedParking = null;
 		try {
-			results = await searchPlaces(q);
-			if (results.length === 0) toast.show(`Nothing found for “${q}”`);
-		} catch {
-			toast.show('Search is unavailable right now');
+			const route = await fetchRoute(startPlace(), dest);
+			// New destination → fit the viewport to the whole route.
+			mapView.setRoute(route, true);
+			if (route.source === 'mock') toast.show('Showing a demo route (live routing unavailable)');
+			// Load nearby bike parking around the destination (non-fatal if it fails).
+			try {
+				mapView.parking = await fetchBikeParking(dest.coord);
+				mapView.selectedParking = null;
+			} catch (e) {
+				console.error('Bike parking lookup failed:', e);
+				mapView.parking = [];
+			}
+		} catch (e) {
+			console.error('Routing failed:', e);
+			toast.show('Could not plan a route — please try again');
+			destination = null;
 		} finally {
-			loading = null;
+			planning = false;
 		}
 	}
 
-	async function showParking() {
-		loading = 'Finding bicycle parking…';
+	/** Index we last computed a parking reroute for, so we don't refetch it. */
+	let lastRoutedParking: number | null = null;
+
+	/** Re-route from the current start to a chosen parking spot. */
+	async function routeToParking(index: number) {
+		const spot = mapView.parking[index];
+		if (!spot) return;
+		lastRoutedParking = index;
+		planning = true;
 		try {
-			parking = await fetchParking(origin.coord, 800);
-			view = 'parking';
-		} catch {
-			toast.show('Could not load bicycle parking');
+			const route = await fetchRoute(startPlace(), {
+				name: spot.description,
+				coord: spot.coord
+			});
+			// Reroute → keep the rider's current zoom/position (no viewport fit).
+			mapView.setRoute(route, false);
+			toast.show(`Routing to ${spot.description}`);
+		} catch (e) {
+			console.error('Re-route failed:', e);
+			toast.show('Could not route to that spot');
 		} finally {
-			loading = null;
+			planning = false;
 		}
 	}
 
-	async function routeTo(to: Place) {
-		loading = `Routing to ${to.name}…`;
-		try {
-			route = await fetchRoute(origin, to);
-			view = 'route';
-		} catch {
-			toast.show('Could not find a route');
-		} finally {
-			loading = null;
+	// Selecting a parking spot — from the panel list OR by tapping its map
+	// marker — reroutes to it. Tracking lastRoutedParking means a map tap and a
+	// list tap for the same spot only fetch once, and the null reset is ignored.
+	$effect(() => {
+		const sel = mapView.selectedParking;
+		if (sel == null) {
+			untrack(() => (lastRoutedParking = null));
+			return;
 		}
-	}
-
-	function back() {
-		if (view === 'route') view = parking.length ? 'parking' : 'search';
-		else if (view === 'parking') view = 'search';
-		else goto(resolve('/map'));
-	}
-
-	// ── Map layers: numbered parking pins while choosing, the route + destination once chosen ──
-	const markers = $derived.by(() => {
-		if (view === 'parking')
-			return parking.map((p, i) => ({
-				id: p.id,
-				coord: p.coord,
-				label: String(i + 1),
-				active: p.sheltered,
-				onclick: () => routeTo({ name: p.name, coord: p.coord })
-			}));
-		if (view === 'route' && route) return [{ id: 'dest', coord: route.to.coord }];
-		return [];
+		// untrack so only selectedParking is a dependency — updating the parking
+		// list or route inside routeToParking must not re-trigger this effect.
+		untrack(() => {
+			if (sel !== lastRoutedParking) routeToParking(sel);
+		});
 	});
+
+	function onSubmit(v: string) {
+		const dest = resolveQuery(v);
+		if (dest) planTo(dest);
+		else if (v.trim()) toast.show(`No preset match for “${v.trim()}” yet`);
+	}
+
+	function reset() {
+		destination = null;
+		query = '';
+		mapView.clear();
+	}
+
+	// Leaving the Navigate screen clears the map overlays it added.
+	onDestroy(() => mapView.clear());
 </script>
 
-<MapView
-	rider={origin.coord}
-	route={view === 'route' && route ? route.coordinates : []}
-	{markers}
-	fit={view !== 'search'}
-/>
-
 <Panel>
-	{#if view === 'search'}
-		<SearchBar placeholder="Where to?" bind:value={query} onback={back} onsubmit={search} />
+	{#if destination}
+		<div class="plan-head">
+			<div>
+				<span class="to-label">Route to</span>
+				<h2>{destination.name}</h2>
+			</div>
+			<button class="clear" type="button" aria-label="Clear route" onclick={reset}>
+				<X size={22} />
+			</button>
+		</div>
+
+		{#if mapView.route}
+			<p class="summary">
+				<strong>{formatDistance(mapView.route.distance)}</strong>
+				· {formatDuration(mapView.route.duration)}
+				<span class="src"
+					>{mapView.route.source === 'onemap' ? 'OneMap' : mapView.route.source}</span
+				>
+			</p>
+		{:else if planning}
+			<p class="summary muted">Planning your ride…</p>
+		{/if}
+
+		<h3><ParkingSquare size={18} /> Bike parking near {destination.name}</h3>
+		<ul class="parking">
+			{#each mapView.parking as spot, i (spot.description + i)}
+				<li>
+					<button
+						type="button"
+						class="spot"
+						class:selected={i === mapView.selectedParking}
+						onclick={() => (mapView.selectedParking = i)}
+					>
+						<Bike size={18} />
+						<span class="text">
+							<span class="name">{spot.description}</span>
+							<span class="meta">
+								{spot.rackCount} racks · {spot.sheltered ? 'Sheltered' : 'Open'}
+							</span>
+						</span>
+					</button>
+				</li>
+			{:else}
+				<li class="empty">
+					{planning ? 'Looking for bike parking…' : 'No bike parking found nearby'}
+				</li>
+			{/each}
+		</ul>
+	{:else}
+		<SearchBar
+			placeholder="Where to?"
+			bind:value={query}
+			onback={() => goto(resolve('/map'))}
+			onsubmit={onSubmit}
+		/>
 
 		<div class="chips">
-			<Chip label="Bike Parking" icon={ParkingSquare} onclick={showParking} />
 			<Chip
 				label="Bike-Sharing"
 				icon={Bike}
-				onclick={() => toast.show('Bike-sharing operators have no public API yet')}
+				onclick={() => toast.show('Bike-sharing nearby coming soon')}
 			/>
 			<Chip
 				label="Popular Spots"
@@ -135,56 +194,19 @@
 			/>
 		</div>
 
-		{#if loading}
-			<p class="status">{loading}</p>
-		{:else if results.length}
-			<h3>Results</h3>
-			<ul class="list">
-				{#each results as p (p.name)}
-					<RecentItem title={p.name} onclick={() => routeTo(p)} />
-				{/each}
-			</ul>
-		{:else}
-			<h3>Recent</h3>
-			<ul class="list">
-				{#each recent as p (p.name)}
-					<RecentItem title={p.name} minutes={p.minutes} km={p.km} onclick={() => routeTo(p)} />
-				{:else}
-					<li class="empty">No recent places match “{query}”</li>
-				{/each}
-			</ul>
-		{/if}
-	{:else if view === 'parking'}
-		<SearchBar placeholder="Bicycle parking nearby" bind:value={query} onback={back} />
-
-		<p class="status">
-			{parking.length} spots within 800 m of {origin.name}
-			{#if parking[0]}<span class="source">· {SOURCE_LABEL[parking[0].source]}</span>{/if}
-		</p>
-		{#if loading}<p class="status">{loading}</p>{/if}
+		<h3>Recent</h3>
 		<ul class="list">
-			{#each parking as spot, i (spot.id)}
-				<ParkingItem
-					{spot}
-					index={i + 1}
-					onclick={() => routeTo({ name: spot.name, coord: spot.coord })}
+			{#each recent as p (p.name)}
+				<RecentItem
+					title={p.name}
+					minutes={p.minutes}
+					km={p.km}
+					onclick={() => planTo({ name: p.name, coord: p.coord })}
 				/>
+			{:else}
+				<li class="empty">No recent places match “{query}”</li>
 			{/each}
 		</ul>
-	{:else if route}
-		<SearchBar placeholder={route.to.name} onback={back} />
-
-		<div class="summary">
-			<span class="big">{formatDuration(route.duration)}</span>
-			<span class="muted">{formatDistance(route.distance)} · {route.to.name}</span>
-			<span class="source">via {SOURCE_LABEL[route.source]}</span>
-		</div>
-
-		<div class="start">
-			<Button onclick={() => toast.show('Turn-by-turn screen not designed yet')}>Start</Button>
-		</div>
-
-		<StepList steps={route.steps} />
 	{/if}
 </Panel>
 
@@ -196,7 +218,10 @@
 		overflow-x: auto;
 	}
 	h3 {
-		margin: 0;
+		display: flex;
+		align-items: center;
+		gap: var(--sp-1);
+		margin: var(--sp-3) 0 0;
 		padding-bottom: var(--sp-2);
 		border-bottom: 1.5px solid var(--border-strong);
 		font-size: var(--fs-md);
@@ -206,40 +231,86 @@
 		margin: 0;
 		padding: 0;
 	}
-	.empty,
-	.status {
-		margin: 0;
+	.empty {
 		padding: var(--sp-3) 0;
 		color: var(--text-muted);
 	}
-	.status {
-		font-size: var(--fs-sm);
+
+	/* ── Planned route view ─────────────────────────────────────────── */
+	.plan-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		margin-top: var(--sp-1);
 	}
-	.source {
+	.to-label {
+		font-size: var(--fs-sm);
 		color: var(--text-muted);
-		font-size: var(--fs-xs);
-		font-weight: 600;
+	}
+	h2 {
+		margin: 0;
+		font-size: var(--fs-lg);
+		font-weight: 800;
+	}
+	.clear {
+		width: 40px;
+		height: 40px;
+		display: grid;
+		place-items: center;
+		border: none;
+		background: none;
+		cursor: pointer;
 	}
 	.summary {
+		margin: var(--sp-1) 0 var(--sp-2);
+		font-size: var(--fs-md);
+	}
+	.summary.muted {
+		color: var(--text-muted);
+	}
+	.summary .src {
+		display: inline-block;
+		margin-left: var(--sp-1);
+		padding: 2px var(--sp-2);
+		border-radius: 999px;
+		background: var(--accent-soft);
+		color: var(--accent);
+		font-size: var(--fs-xs);
+		font-weight: 700;
+		text-transform: capitalize;
+	}
+	.parking {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.spot {
+		width: 100%;
+		min-height: var(--tap);
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		padding: var(--sp-2) 0;
+		border: none;
+		border-bottom: 1.5px solid var(--border);
+		background: none;
+		text-align: left;
+		cursor: pointer;
+	}
+	.spot.selected .name {
+		color: var(--accent);
+	}
+	.spot .text {
+		flex: 1;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
-		margin-top: var(--sp-3);
 	}
-	.big {
-		font-size: var(--fs-xl);
-		font-weight: 800;
+	.name {
+		font-weight: 700;
 	}
-	.muted {
+	.meta {
 		color: var(--text-muted);
-	}
-	.start {
-		display: flex;
-		justify-content: center;
-		margin: var(--sp-3) 0;
-	}
-	.start :global(.btn) {
-		min-width: 140px;
-		border-radius: 999px;
+		font-size: var(--fs-sm);
 	}
 </style>

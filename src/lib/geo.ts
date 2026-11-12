@@ -48,6 +48,81 @@ export function nearestIndex(line: LngLat[], p: LngLat): number {
 	return best;
 }
 
+/**
+ * Decode a Google/OSRM-style encoded polyline into `LngLat[]`.
+ *
+ * OneMap's `route_geometry` is an encoded polyline at precision 5, with pairs
+ * stored as (lat, lng). We return the repo's `[lng, lat]` order so the result
+ * drops straight into MapLibre / GeoJSON.
+ */
+export function decodePolyline(encoded: string, precision = 5): LngLat[] {
+	const factor = 10 ** precision;
+	const out: LngLat[] = [];
+	let index = 0;
+	let lat = 0;
+	let lng = 0;
+
+	while (index < encoded.length) {
+		let result = 0;
+		let shift = 0;
+		let byte: number;
+		// latitude
+		do {
+			byte = encoded.charCodeAt(index++) - 63;
+			result |= (byte & 0x1f) << shift;
+			shift += 5;
+		} while (byte >= 0x20);
+		lat += result & 1 ? ~(result >> 1) : result >> 1;
+
+		result = 0;
+		shift = 0;
+		// longitude
+		do {
+			byte = encoded.charCodeAt(index++) - 63;
+			result |= (byte & 0x1f) << shift;
+			shift += 5;
+		} while (byte >= 0x20);
+		lng += result & 1 ? ~(result >> 1) : result >> 1;
+
+		out.push([lng / factor, lat / factor]);
+	}
+
+	return out;
+}
+
+/**
+ * Chaikin corner-cutting: softens sharp corners in a polyline by replacing each
+ * interior vertex with two points a fraction `q` in from its neighbours. One or
+ * two light passes rounds aggressive turns (e.g. street-corner route geometry)
+ * without noticeably moving the line. Endpoints are preserved.
+ *
+ * NOTE: currently unused. It can be applied to the displayed route geometry in
+ * MapView's route effect — e.g. `smoothPath(route.coordinates, 1)` — if we
+ * decide the rounded path looks better than the raw OneMap geometry. Keep it
+ * display-only (don't mutate route.coordinates) so distance/steps stay accurate.
+ *
+ * @param line        the polyline to smooth
+ * @param iterations  how many passes (more = rounder); 1 is subtle
+ * @param q           cut ratio 0–0.5; 0.25 is the classic Chaikin value
+ */
+export function smoothPath(line: LngLat[], iterations = 1, q = 0.25): LngLat[] {
+	if (line.length < 3) return line;
+	let pts = line;
+	for (let it = 0; it < iterations; it++) {
+		const out: LngLat[] = [pts[0]]; // keep the exact start
+		for (let i = 0; i < pts.length - 1; i++) {
+			const a = pts[i];
+			const b = pts[i + 1];
+			// point q of the way from a→b, and point (1−q) of the way
+			out.push([a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q]);
+			out.push([a[0] + (b[0] - a[0]) * (1 - q), a[1] + (b[1] - a[1]) * (1 - q)]);
+		}
+		out.push(pts[pts.length - 1]); // keep the exact end
+		pts = out;
+	}
+	return pts;
+}
+
 export function formatDistance(m: number): string {
 	if (m < 1000) return `${Math.round(m / 10) * 10} m`;
 	return `${(m / 1000).toFixed(m < 10_000 ? 1 : 0)} km`;

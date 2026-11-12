@@ -1,219 +1,296 @@
 <script lang="ts">
 	/**
-	 * The real map: OneMap (Singapore Land Authority) tiles rendered with Leaflet.
+	 * Real map using MapLibre GL JS + PMTiles served from Cloudflare R2.
 	 *
-	 * Everything around it from the sketches is still here — compass, recenter,
-	 * Report button and the rider puck. Screens pass lng/lat data in and this
-	 * component turns it into map layers:
-	 *   route   → the accent line to ride (Navigate)
-	 *   trail   → where you've ridden (Ride & Record)
-	 *   routes  → selectable loops with number badges (Follow Route)
-	 *   markers → numbered pins, e.g. bicycle parking
+	 * Replaces the SVG placeholder. Renders a vector or raster basemap from a
+	 * .pmtiles file hosted on R2, shows the rider's position with a heading
+	 * cone, and has working compass / recenter / Report buttons.
+	 *
+	 * Overlays (route loops, recorded trail) still use the `overlay` snippet
+	 * prop for now — they'll migrate to MapLibre GeoJSON layers next.
 	 */
-	import { onDestroy, onMount } from 'svelte';
-	import L from 'leaflet';
-	import 'leaflet/dist/leaflet.css';
+	import type { Snippet } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
+	import {
+		Map as MapLibreMap,
+		Marker,
+		LngLatBounds,
+		addProtocol,
+		setWorkerUrl,
+		type ErrorEvent,
+		type GeoJSONSource
+	} from 'maplibre-gl';
+	import maplibreglWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+	import 'maplibre-gl/dist/maplibre-gl.css';
+	import { Protocol, PMTiles } from 'pmtiles';
 	import { Compass, Navigation, TriangleAlert } from '@lucide/svelte';
 	import ReportSheet from './ReportSheet.svelte';
-	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
+	import { buildBasemapLayers } from './mapStyles.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
-	import type { LngLat } from '#lib/types.ts';
+	import { location } from '#lib/stores/location.svelte.ts';
+	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
+	import type { BikeParking, Route } from '#lib/types.ts';
+	import { createParkingMarker } from './bikeMarker.ts';
+	import './bikeMarker.css';
 
-	export interface MapRoute {
-		id: string;
-		coordinates: LngLat[];
-		active?: boolean;
-		/** number badge drawn at the start of the loop */
-		label?: string;
-		onclick?: () => void;
-	}
-
-	export interface MapMarker {
-		id: string;
-		coord: LngLat;
-		label?: string;
-		active?: boolean;
-		onclick?: () => void;
-	}
+	// Provide Vite's bundled worker URL to MapLibre
+	setWorkerUrl(maplibreglWorker);
 
 	interface Props {
-		/** where the rider is; defaults to the demo origin */
-		rider?: LngLat | null;
 		/** rider heading in degrees (0 = north) — rotates the view cone */
 		heading?: number;
-		route?: LngLat[];
-		trail?: LngLat[];
-		routes?: MapRoute[];
-		markers?: MapMarker[];
-		/** zoom so that route / routes / markers are all visible */
-		fit?: boolean;
-		/** keep the rider centred as they move (riding) */
-		follow?: boolean;
+		/** route to draw as a line layer on the map */
+		route?: Route | null;
+		/** bumped by the caller when the map should re-fit its viewport to the route */
+		fitToken?: number;
+		/** bike-parking spots to drop as markers */
+		parking?: BikeParking[];
+		/** index of the highlighted parking spot in `parking` */
+		selectedParking?: number | null;
+		/** called when the user taps a parking marker */
+		onParkingSelect?: (index: number) => void;
+		/** SVG content drawn on the map (rider-centred coordinates, legacy) */
+		overlay?: Snippet;
 	}
 
 	let {
-		rider = null,
 		heading = 0,
-		route = [],
-		trail = [],
-		routes = [],
-		markers = [],
-		fit = false,
-		follow = false
+		route = null,
+		fitToken = 0,
+		parking = [],
+		selectedParking = null,
+		onParkingSelect,
+		overlay
 	}: Props = $props();
-
 	let reportOpen = $state(false);
-	let container: HTMLDivElement;
-	let map: L.Map;
 
-	// OneMap base map — free, attribution required. Styles: Default, Night, Grey, Original, LandLot.
-	const TILES = 'https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png';
-	const ATTRIBUTION =
-		'<a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener">OneMap</a> © ' +
-		'<a href="https://www.sla.gov.sg/" target="_blank" rel="noopener">SLA</a>';
-	const SG_BOUNDS = L.latLngBounds([1.144, 103.535], [1.494, 104.502]);
+	let map: MapLibreMap | null = null;
+	let mapReady = $state(false);
+	let userMarker = $state.raw<Marker | null>(null);
+	let userCone: HTMLElement | null = null;
+	let parkingMarkers: Marker[] = [];
+	let hasFlewToUser = false;
+	let markerOnMap = false;
+	let lastFitToken = 0;
 
-	const latLng = ([lng, lat]: LngLat): L.LatLngExpression => [lat, lng];
-	const position = $derived(rider ?? DEFAULT_ORIGIN.coord);
+	const ROUTE_SOURCE = 'active-route';
 
-	// Layers, created once; effects below keep them in sync with the props.
-	let riderMarker: L.Marker;
-	let routeLine: L.Polyline;
-	let trailLine: L.Polyline;
-	const routesLayer = L.layerGroup();
-	const markersLayer = L.layerGroup();
+	const PMTILES_URL =
+		import.meta.env.VITE_PMTILES_URL ?? 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles';
+
+	// Ask for GPS on mount so the browser permission prompt appears immediately.
+	// If the user denies, location.error will be set and the marker stays hidden.
+	location.startGps();
 
 	onMount(() => {
-		map = L.map(container, {
-			center: latLng(position),
-			zoom: 15,
-			minZoom: 11,
-			maxZoom: 19,
-			maxBounds: SG_BOUNDS.pad(0.5),
-			zoomControl: false,
-			attributionControl: false
+		// Register the pmtiles:// protocol so MapLibre can read .pmtiles archives
+		const protocol = new Protocol();
+		addProtocol('pmtiles', protocol.tile);
+
+		// Create a shared PMTiles instance and register it with the protocol
+		// so both MapLibre's tile fetcher and our code use the same cache.
+		const p = new PMTiles(PMTILES_URL);
+		protocol.add(p);
+
+		// TODO: persist last known position to localStorage so the map can start
+		// centered on the user's location on reload, instead of DEFAULT_ORIGIN.
+		// location.startGps() is async — position is always null here on first load.
+		map = new MapLibreMap({
+			container: 'map-container',
+			zoom: 14,
+			minZoom: 10,
+			center: location.position ?? DEFAULT_ORIGIN.coord,
+			// restricts bounds to southwest corner of Singapore to northeast corner
+			maxBounds: [
+				[103.6, 1.2],
+				[104.1, 1.5]
+			],
+			attributionControl: { compact: false },
+			style: {
+				version: 8,
+				glyphs: 'https://fonts.openmaptiles.org/{fontstack}/{range}.pbf',
+				sources: {
+					basemap: {
+						type: 'vector',
+						url: `pmtiles://${PMTILES_URL}`,
+						attribution: '© OpenStreetMap contributors'
+					}
+				},
+				layers: buildBasemapLayers()
+			}
 		});
-		L.control.attribution({ position: 'topleft', prefix: false }).addTo(map);
-		L.tileLayer(TILES, { attribution: ATTRIBUTION, maxZoom: 19, detectRetina: true }).addTo(map);
 
-		routeLine = L.polyline([], {
-			color: 'var(--accent)',
-			weight: 6,
-			opacity: 0.9,
-			lineCap: 'round',
-			lineJoin: 'round'
-		}).addTo(map);
-		trailLine = L.polyline([], { color: 'var(--accent)', weight: 5, lineCap: 'round' }).addTo(map);
-		routesLayer.addTo(map);
-		markersLayer.addTo(map);
+		// Add MapLibre's default navigation controls (hidden — we have our own)
+		// but keep the attribution control visible (required by PMTiles/OSM licence)
+		map.on('load', () => {
+			if (!map) return;
 
-		riderMarker = L.marker(latLng(position), {
-			icon: L.divIcon({ className: 'wfa-rider', iconSize: [0, 0], html: riderHtml(heading) }),
-			interactive: false,
-			zIndexOffset: 1000
-		}).addTo(map);
-
-		// The map lives inside a flex layout, so make sure Leaflet measures it once laid out.
-		const ro = new ResizeObserver(() => map.invalidateSize());
-		ro.observe(container);
-		return () => ro.disconnect();
-	});
-
-	onDestroy(() => map?.remove());
-
-	function riderHtml(deg: number) {
-		return `<span class="cone" style="transform: rotate(${deg}deg)"></span><span class="dot"></span>`;
-	}
-
-	function pin(m: { label?: string; active?: boolean }, extra = '') {
-		return L.divIcon({
-			className: 'wfa-pin-wrap',
-			iconSize: [26, 26],
-			iconAnchor: [13, 13],
-			html: `<span class="wfa-pin ${m.active ? 'active' : ''} ${extra}">${m.label ?? ''}</span>`
-		});
-	}
-
-	// Rider: move the puck and rotate the cone
-	$effect(() => {
-		if (!map) return;
-		riderMarker.setLatLng(latLng(position));
-		riderMarker.setIcon(
-			L.divIcon({ className: 'wfa-rider', iconSize: [0, 0], html: riderHtml(heading) })
-		);
-		if (follow) map.panTo(latLng(position), { animate: true, duration: 0.3 });
-	});
-
-	// Route to ride + recorded trail
-	$effect(() => {
-		if (!map) return;
-		routeLine.setLatLngs(route.map(latLng));
-	});
-	$effect(() => {
-		if (!map) return;
-		trailLine.setLatLngs(trail.map(latLng));
-	});
-
-	// Selectable loops (Follow Route)
-	$effect(() => {
-		if (!map) return;
-		routesLayer.clearLayers();
-		for (const r of routes) {
-			const line = L.polyline(r.coordinates.map(latLng), {
-				color: r.active ? 'var(--accent)' : 'var(--text)',
-				weight: r.active ? 6 : 4,
-				opacity: 0.9,
-				lineJoin: 'round'
+			// Empty GeoJSON source for the active route; we update its data reactively.
+			map.addSource(ROUTE_SOURCE, {
+				type: 'geojson',
+				data: { type: 'FeatureCollection', features: [] }
 			});
-			if (r.onclick) line.on('click', r.onclick);
-			routesLayer.addLayer(line);
-			if (r.label && r.coordinates[0]) {
-				const badge = L.marker(latLng(r.coordinates[0]), { icon: pin(r), zIndexOffset: 500 });
-				if (r.onclick) badge.on('click', r.onclick);
-				routesLayer.addLayer(badge);
+			// Casing underneath, brand-coloured line on top (reads well over the basemap).
+			map.addLayer({
+				id: 'route-casing',
+				type: 'line',
+				source: ROUTE_SOURCE,
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.9 }
+			});
+			map.addLayer({
+				id: 'route-line',
+				type: 'line',
+				source: ROUTE_SOURCE,
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: { 'line-color': '#17845a', 'line-width': 5 }
+			});
+
+			// Create the user location marker (blue dot + heading cone)
+			userCone = document.createElement('div');
+			userCone.className = 'user-cone';
+			userCone.innerHTML = `
+				<svg width="40" height="40" viewBox="-20 -20 40 40" aria-hidden="true">
+					<g class="cone-group">
+						<path d="M0 0 L-7 -16 A18 18 0 0 1 7 -16 Z" fill="var(--rider)" opacity="0.18" />
+					</g>
+					<circle r="4.5" fill="var(--surface)" stroke="var(--rider)" stroke-width="1.5" />
+					<circle r="2.5" fill="var(--rider)" />
+				</svg>
+			`;
+
+			userMarker = new Marker({ element: userCone, rotationAlignment: 'map' });
+			// GPS may have already fired before the map finished loading.
+			// If we already have a position, add the marker now
+			if (location.position) {
+				userMarker.setLngLat(location.position).addTo(map);
+				map.flyTo({ center: location.position, zoom: 16, duration: 800 });
+				markerOnMap = true;
+				hasFlewToUser = true;
+			}
+
+			// Signal that layers/markers can now be synced from props.
+			mapReady = true;
+		});
+
+		map.on('error', (e: ErrorEvent) => {
+			console.error('MapLibre error:', e);
+		});
+	});
+
+	// ── Track user position ───────────────────────────────────────────────
+	// The marker is intentionally not added to the map at creation time.
+	// It becomes visible only when the first real position arrives.
+	$effect(() => {
+		const pos = location.position;
+		if (!map || !userMarker) return;
+		if (pos) {
+			userMarker.setLngLat(pos);
+			// Add to map on first fix
+			if (!markerOnMap) {
+				userMarker.addTo(map);
+				markerOnMap = true;
+			}
+			// Fly to the user only on the first position fix
+			if (!hasFlewToUser) {
+				map.flyTo({ center: pos, zoom: 16, duration: 800 });
+				hasFlewToUser = true;
 			}
 		}
 	});
 
-	// Numbered pins (bicycle parking, destination)
+	// ── Rotate the heading cone ───────────────────────────────────────────
 	$effect(() => {
-		if (!map) return;
-		markersLayer.clearLayers();
-		for (const m of markers) {
-			const marker = L.marker(latLng(m.coord), { icon: pin(m, m.label ? '' : 'dest') });
-			if (m.onclick) marker.on('click', m.onclick);
-			markersLayer.addLayer(marker);
+		if (!userCone) return;
+		const cone = userCone.querySelector('.cone-group');
+		if (cone) cone.setAttribute('transform', `rotate(${heading})`);
+	});
+
+	// ── Draw / clear the active route line ────────────────────────────────
+	$effect(() => {
+		if (!mapReady || !map) return;
+		const src = map.getSource(ROUTE_SOURCE) as GeoJSONSource | undefined;
+		if (!src) return;
+
+		if (route && route.coordinates.length > 1) {
+			src.setData({
+				type: 'Feature',
+				properties: {},
+				geometry: { type: 'LineString', coordinates: route.coordinates }
+			});
+			// Only re-fit the viewport when the caller asks for it (a new
+			// destination). Reroutes to a parking spot bump nothing, so the map
+			// keeps the rider's current zoom/position.
+			if (fitToken !== lastFitToken) {
+				lastFitToken = fitToken;
+				const bounds = route.coordinates.reduce(
+					(b, c) => b.extend(c),
+					new LngLatBounds(route.coordinates[0], route.coordinates[0])
+				);
+				map.fitBounds(bounds, {
+					padding: { top: 60, bottom: 260, left: 40, right: 40 },
+					duration: 700
+				});
+			}
+		} else {
+			src.setData({ type: 'FeatureCollection', features: [] });
 		}
 	});
 
-	// Zoom to fit whatever is on the map (plus the rider) when asked
+	// ── Bike-parking markers ──────────────────────────────────────────────
 	$effect(() => {
-		if (!map || !fit) return;
-		const pts: LngLat[] = [
-			position,
-			...route,
-			...routes.flatMap((r) => r.coordinates),
-			...markers.map((m) => m.coord)
-		];
-		if (pts.length < 2) return;
-		map.fitBounds(L.latLngBounds(pts.map(latLng)), { padding: [36, 36], maxZoom: 17 });
+		if (!mapReady || !map) return;
+		// Rebuild markers whenever the parking list or selection changes.
+		for (const m of parkingMarkers) m.remove();
+		parkingMarkers = [];
+
+		parking.forEach((spot: BikeParking, i: number) => {
+			const marker = createParkingMarker({
+				spot,
+				selected: i === selectedParking,
+				onSelect: () => onParkingSelect?.(i)
+			});
+			marker.addTo(map!);
+			parkingMarkers.push(marker);
+		});
+	});
+
+	onDestroy(() => {
+		for (const m of parkingMarkers) m.remove();
+		parkingMarkers = [];
+		map?.remove();
+		map = null;
 	});
 
 	function recenter() {
-		map.flyTo(latLng(position), Math.max(map.getZoom(), 16), { duration: 0.5 });
+		const pos = location.position;
+		if (!pos) {
+			// No position yet — ask for GPS permission. The browser will show its
+			// native permission prompt. Once the first fix arrives the $effect above
+			// will add the marker and fly to the user automatically.
+			location.startGps();
+			return;
+		}
+		if (map) map.flyTo({ center: pos, zoom: 16, duration: 600 });
 		toast.show('Recentred');
+	}
+
+	function resetNorth() {
+		if (map) map.easeTo({ bearing: 0, duration: 300 });
 	}
 </script>
 
 <div class="map">
-	<div class="canvas" bind:this={container}></div>
+	<div id="map-container" class="canvas"></div>
 
-	<button
-		class="ctrl compass"
-		type="button"
-		aria-label="Reset to north"
-		onclick={() => toast.show('Map is already north-up')}
-	>
+	<!-- Legacy SVG overlay (still rendered but visually behind the map container) -->
+	{#if overlay}
+		<div class="overlay-layer" aria-hidden="true">
+			{@render overlay()}
+		</div>
+	{/if}
+
+	<button class="ctrl compass" type="button" aria-label="Reset to north" onclick={resetNorth}>
 		<Compass size={24} />
 	</button>
 	<button
@@ -234,24 +311,35 @@
 
 <style>
 	.map {
-		position: relative;
-		flex: 1;
-		min-height: 0;
+		position: absolute;
+		inset: 0;
 		overflow: hidden;
 		background: var(--map-bg);
-		isolation: isolate; /* keep Leaflet's z-indexes from escaping under the panel */
 	}
 	.canvas {
 		position: absolute;
 		inset: 0;
 		width: 100%;
 		height: 100%;
-		z-index: 0;
 	}
+	.overlay-layer {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		opacity: 0; /* Hidden once map is live — overlays migrate to map layers next */
+	}
+
+	/* MapLibre marker styling */
+	:global(.user-cone) {
+		cursor: default;
+	}
+	:global(.user-cone svg) {
+		display: block;
+	}
+
 	.ctrl,
 	.report {
 		position: absolute;
-		z-index: 1100; /* above Leaflet's controls (1000) */
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -291,73 +379,9 @@
 		color: var(--warn);
 	}
 
-	/* Leaflet-injected DOM, so these must be global */
-	.map :global(.leaflet-control-attribution) {
-		margin: var(--sp-3);
-		padding: 2px var(--sp-2);
-		border-radius: 999px;
-		background: rgb(255 255 255 / 0.75);
-		color: var(--text-muted);
-		font-size: 10px;
-		font-weight: 600;
-	}
-	.map :global(.leaflet-control-attribution a) {
-		color: var(--text);
-	}
-	.map :global(.wfa-rider) {
-		background: none;
-		border: none;
-	}
-	.map :global(.wfa-rider .dot) {
-		position: absolute;
-		left: -9px;
-		top: -9px;
-		width: 18px;
-		height: 18px;
-		border-radius: 50%;
-		background: var(--rider);
-		border: 3px solid var(--surface);
-		box-shadow: var(--shadow-sm);
-	}
-	.map :global(.wfa-rider .cone) {
-		position: absolute;
-		left: -28px;
-		top: -64px;
-		width: 56px;
-		height: 64px;
-		background: var(--rider);
-		opacity: 0.2;
-		clip-path: polygon(50% 100%, 0 0, 100% 0);
-		transform-origin: 50% 100%;
-	}
-	.map :global(.wfa-pin-wrap) {
-		background: none;
-		border: none;
-	}
-	.map :global(.wfa-pin) {
-		display: grid;
-		place-items: center;
-		width: 26px;
-		height: 26px;
-		border-radius: 50%;
-		background: var(--surface);
-		border: 2px solid var(--text);
-		box-shadow: var(--shadow-sm);
-		font-size: 12px;
-		font-weight: 800;
-		color: var(--text);
-		cursor: pointer;
-	}
-	.map :global(.wfa-pin.active) {
-		background: var(--accent);
-		border-color: var(--accent);
-		color: var(--accent-ink);
-	}
-	.map :global(.wfa-pin.dest) {
-		width: 18px;
-		height: 18px;
-		margin: 4px;
-		background: var(--text);
-		border-color: var(--surface);
+	/* MapLibre controls — keep attribution but hide zoom/compass controls */
+	:global(.maplibregl-ctrl-attrib) {
+		font-size: 9px;
+		background: rgb(255 255 255 / 0.7);
 	}
 </style>

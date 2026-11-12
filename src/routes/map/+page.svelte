@@ -2,9 +2,7 @@
 	// 2. Map View — choose what to do
 	import { resolve } from '$app/paths';
 	import { Bike, MapPin, Route } from '@lucide/svelte';
-	import MapView from '#lib/map/MapView.svelte';
 	import Panel from '#lib/components/Panel.svelte';
-	import { location } from '#lib/stores/location.svelte.ts';
 
 	const OPTIONS = [
 		{ href: resolve('/map/navigate'), label: 'Navigate', icon: MapPin },
@@ -12,8 +10,6 @@
 		{ href: resolve('/map/record'), label: 'Ride & Record', icon: Bike }
 	];
 </script>
-
-<MapView rider={location.position} heading={location.heading} />
 
 <Panel>
 	<h2>What would you like to do?</h2>
