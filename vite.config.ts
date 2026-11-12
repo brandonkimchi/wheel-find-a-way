@@ -6,6 +6,9 @@ export default defineConfig({
 	worker: {
 		format: 'es'
 	},
+	server: {
+		allowedHosts: true // <--- Add this to allow the Cloudflare tunnel host
+	},
 	plugins: [
 		sveltekit({
 			compilerOptions: {

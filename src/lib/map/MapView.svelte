@@ -28,9 +28,12 @@
 	import { buildBasemapLayers } from './mapStyles.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
+	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
+	import { createNavMarkerElement } from './userMarker.ts';
+	import { nearestIndex } from '#lib/geo.ts';
 	import './bikeMarker.css';
 
 	// Provide Vite's bundled worker URL to MapLibre
@@ -64,16 +67,31 @@
 	}: Props = $props();
 	let reportOpen = $state(false);
 
+	// The compass/recenter/Report controls float just above the bottom panel at
+	// its collapsed/default heights, and hide once the panel is swiped to full.
+	const controlsVisible = $derived(mapView.panelSnap !== 'full');
+	// Distance from the viewport bottom to the panel's top edge, in %.
+	const controlsBottom = $derived(`calc(${mapView.panelFraction * 100}% + var(--sp-3))`);
+
 	let map: MapLibreMap | null = null;
 	let mapReady = $state(false);
 	let userMarker = $state.raw<Marker | null>(null);
-	let userCone: HTMLElement | null = null;
+	let userCone = $state.raw<HTMLElement | null>(null);
+	let navEl: HTMLElement | null = null; // big arrow marker element (nav mode)
 	let parkingMarkers: Marker[] = [];
 	let hasFlewToUser = false;
 	let markerOnMap = false;
 	let lastFitToken = 0;
+	let lastNavCameraToken = 0;
 
 	const ROUTE_SOURCE = 'active-route';
+
+	// Flip to true to show a live on-map readout of heading / speed / applied rotation
+	const DEBUG = false;
+
+	/** Tilted, zoomed-in camera for the on-the-ground navigation feel. */
+	const NAV_PITCH = 55;
+	const NAV_ZOOM = 17.5;
 
 	const PMTILES_URL =
 		import.meta.env.VITE_PMTILES_URL ?? 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles';
@@ -146,11 +164,15 @@
 				paint: { 'line-color': '#17845a', 'line-width': 5 }
 			});
 
-			// Create the user location marker (blue dot + heading cone)
+			// Create the user location marker. It holds BOTH visuals and we toggle
+			// a `.nav` class to switch between them:
+			//  - the small heading cone (planning)
+			//  - the big arrow puck (navigation)
+			// Rotation (setRotation) spins whichever is visible around the fix.
 			userCone = document.createElement('div');
 			userCone.className = 'user-cone';
 			userCone.innerHTML = `
-				<svg width="40" height="40" viewBox="-20 -20 40 40" aria-hidden="true">
+				<svg class="cone-svg" width="56" height="56" viewBox="-20 -20 40 40" aria-hidden="true">
 					<g class="cone-group">
 						<path d="M0 0 L-7 -16 A18 18 0 0 1 7 -16 Z" fill="var(--rider)" opacity="0.18" />
 					</g>
@@ -158,6 +180,8 @@
 					<circle r="2.5" fill="var(--rider)" />
 				</svg>
 			`;
+			navEl = createNavMarkerElement();
+			userCone.appendChild(navEl);
 
 			userMarker = new Marker({ element: userCone, rotationAlignment: 'map' });
 			// GPS may have already fired before the map finished loading.
@@ -191,19 +215,115 @@
 				userMarker.addTo(map);
 				markerOnMap = true;
 			}
-			// Fly to the user only on the first position fix
-			if (!hasFlewToUser) {
+			// Fly to the user only on the first position fix (planning only; the
+			// nav follow-camera below owns the camera once a ride is underway).
+			if (!hasFlewToUser && !mapView.navigating) {
 				map.flyTo({ center: pos, zoom: 16, duration: 800 });
 				hasFlewToUser = true;
 			}
 		}
 	});
 
-	// ── Rotate the heading cone ───────────────────────────────────────────
+	// ── Navigation: progress + tilted follow-camera ───────────────────────
+	// While navigating, advance progress along the route (monotonic — never
+	// backwards) and keep the camera locked over the rider: tilted, zoomed, and
+	// turned to the rider's heading so it feels like you're on the ground. The
+	// user can still drag/rotate between fixes; the next fix re-centres.
 	$effect(() => {
-		if (!userCone) return;
-		const cone = userCone.querySelector('.cone-group');
-		if (cone) cone.setAttribute('transform', `rotate(${heading})`);
+		const pos = location.position;
+		const navigating = mapView.navigating;
+		const route = mapView.route;
+		if (!map || !navigating || !route) return;
+		const coords = route.coordinates;
+		if (pos && coords.length > 1) {
+			// Only ever move forward along the line.
+			const idx = nearestIndex(coords, pos);
+			if (idx > mapView.progressIndex) mapView.progressIndex = idx;
+		}
+		map.easeTo({
+			center: pos ?? map.getCenter(),
+			bearing: location.heading,
+			pitch: NAV_PITCH,
+			zoom: Math.max(map.getZoom(), NAV_ZOOM),
+			duration: 600
+		});
+	});
+
+	// Toggle the marker between the planning cone and the big arrow puck, and
+	// frame the rider + route start when a ride begins.
+	$effect(() => {
+		// Read reactive deps FIRST so the effect re-runs when they change, even
+		// if the map/marker guard below bailed out on the initial pass.
+		const nav = mapView.navigating;
+		const camToken = mapView.navCameraToken;
+		if (!map || !userMarker) return;
+		userMarker.getElement().classList.toggle('nav', nav);
+
+		if (nav && camToken !== lastNavCameraToken) {
+			lastNavCameraToken = camToken;
+			const pos = location.position;
+			const coords = mapView.route?.coordinates ?? [];
+			if (pos && coords.length > 1) {
+				// Frame the rider and the first stretch of the route ahead.
+				const ahead = coords.slice(0, Math.min(coords.length, 12));
+				const bounds = ahead.reduce((b, c) => b.extend(c), new LngLatBounds(pos, pos));
+				map.fitBounds(bounds, {
+					padding: { top: 120, bottom: 300, left: 60, right: 60 },
+					pitch: NAV_PITCH,
+					bearing: location.heading,
+					maxZoom: NAV_ZOOM,
+					duration: 700
+				});
+			} else if (pos) {
+				map.easeTo({ center: pos, pitch: NAV_PITCH, zoom: NAV_ZOOM, duration: 700 });
+			}
+		}
+		// Leaving nav mode: flatten the camera back to top-down.
+		if (!nav) map.easeTo({ pitch: 0, duration: 400 });
+	});
+
+	// ── Rotate the heading cone ───────────────────────────────────────────
+	// Use the live GPS/mock heading from the location store so the cone turns on
+	// every screen. The `heading` prop is only non-zero on the record screen,
+	// which drives it explicitly; prefer it when set, else follow location.
+	//
+	// Rotation is driven through MapLibre's own Marker.setRotation() (with the
+	// marker's rotationAlignment: 'map'), NOT by hand-rotating an inner SVG
+	// group — MapLibre rewrites the marker's transform every frame, so a child
+	// transform gets visually overridden (the marker moves but never turns).
+	// The centre dot is radially symmetric, so rotating the whole marker only
+	// visibly turns the cone. Smoothing eases an accumulated, UNWRAPPED angle so
+	// we always turn the short way (350°→10° is +20°, never −340°).
+	let coneAngle = 0; // current (rendered) angle, unwrapped
+	let coneTarget = 0; // latest unwrapped target angle
+	let coneRaf: number | null = null;
+	let dbgApplied = $state(0); // last rotation applied to the marker (for DEBUG readout)
+
+	function applyConeAngle() {
+		userMarker?.setRotation(coneAngle);
+		dbgApplied = coneAngle;
+	}
+
+	function animateCone() {
+		const diff = coneTarget - coneAngle;
+		if (Math.abs(diff) < 0.5) {
+			coneAngle = coneTarget;
+			applyConeAngle();
+			coneRaf = null;
+			return;
+		}
+		coneAngle += diff * 0.2; // ease toward target
+		applyConeAngle();
+		coneRaf = requestAnimationFrame(animateCone);
+	}
+
+	$effect(() => {
+		if (!userMarker) return;
+		const target = heading || location.heading;
+		// advance the unwrapped target by the shortest signed delta
+		const delta = ((((target - coneTarget) % 360) + 540) % 360) - 180;
+		coneTarget += delta;
+		if (coneRaf == null) coneRaf = requestAnimationFrame(animateCone);
 	});
 
 	// ── Draw / clear the active route line ────────────────────────────────
@@ -218,10 +338,12 @@
 				properties: {},
 				geometry: { type: 'LineString', coordinates: route.coordinates }
 			});
+
 			// Only re-fit the viewport when the caller asks for it (a new
 			// destination). Reroutes to a parking spot bump nothing, so the map
-			// keeps the rider's current zoom/position.
-			if (fitToken !== lastFitToken) {
+			// keeps the rider's current zoom/position. The nav follow-camera owns
+			// the camera during a ride, so skip the planning fit then.
+			if (fitToken !== lastFitToken && !mapView.navigating) {
 				lastFitToken = fitToken;
 				const bounds = route.coordinates.reduce(
 					(b, c) => b.extend(c),
@@ -258,6 +380,7 @@
 	onDestroy(() => {
 		for (const m of parkingMarkers) m.remove();
 		parkingMarkers = [];
+		if (coneRaf != null) cancelAnimationFrame(coneRaf);
 		map?.remove();
 		map = null;
 	});
@@ -283,6 +406,17 @@
 <div class="map">
 	<div id="map-container" class="canvas"></div>
 
+	<!-- Live debug readout — toggled by the DEBUG constant above. -->
+	{#if DEBUG}
+		<div class="dbg">
+			mode: {location.mode}<br />
+			prop heading: {heading.toFixed(1)}<br />
+			loc heading: {location.heading.toFixed(1)}<br />
+			speed: {location.speed.toFixed(2)} m/s<br />
+			applied rot: {dbgApplied.toFixed(1)}°
+		</div>
+	{/if}
+
 	<!-- Legacy SVG overlay (still rendered but visually behind the map container) -->
 	{#if overlay}
 		<div class="overlay-layer" aria-hidden="true">
@@ -295,13 +429,21 @@
 	</button>
 	<button
 		class="ctrl recenter"
+		class:hidden={!controlsVisible}
+		style="bottom: {controlsBottom}"
 		type="button"
 		aria-label="Recenter on my location"
 		onclick={recenter}
 	>
 		<Navigation size={22} />
 	</button>
-	<button class="report" type="button" onclick={() => (reportOpen = true)}>
+	<button
+		class="report"
+		class:hidden={!controlsVisible}
+		style="bottom: {controlsBottom}"
+		type="button"
+		onclick={() => (reportOpen = true)}
+	>
 		<TriangleAlert size={18} />
 		Report
 	</button>
@@ -328,6 +470,22 @@
 		pointer-events: none;
 		opacity: 0; /* Hidden once map is live — overlays migrate to map layers next */
 	}
+	/* TEMP DEBUG readout — remove once the cone rotation is confirmed. */
+	.dbg {
+		position: absolute;
+		top: var(--sp-3);
+		left: var(--sp-3);
+		z-index: 40;
+		padding: 6px 8px;
+		border-radius: 8px;
+		background: rgb(0 0 0 / 0.72);
+		color: #fff;
+		font:
+			600 11px/1.35 ui-monospace,
+			monospace;
+		pointer-events: none;
+		white-space: nowrap;
+	}
 
 	/* MapLibre marker styling */
 	:global(.user-cone) {
@@ -335,6 +493,33 @@
 	}
 	:global(.user-cone svg) {
 		display: block;
+	}
+	/* The big nav arrow lives inside the same marker element; show only the
+	   relevant visual for the mode. Default (planning): cone only. */
+	:global(.user-nav-marker) {
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		width: 48px;
+		height: 48px;
+		transform: translate(-50%, -50%);
+		display: none;
+		pointer-events: none;
+	}
+	:global(.user-cone.nav .cone-svg) {
+		display: none;
+	}
+	:global(.user-cone.nav .user-nav-marker) {
+		display: block;
+	}
+	:global(.user-nav-marker .puck) {
+		fill: var(--rider);
+		stroke: var(--surface);
+		stroke-width: 3;
+	}
+	:global(.user-nav-marker .arrow) {
+		fill: var(--surface);
+		color: var(--surface);
 	}
 
 	.ctrl,
@@ -348,6 +533,20 @@
 		box-shadow: var(--shadow-sm);
 		cursor: pointer;
 	}
+	/* recenter + Report float above the panel; fade/slide out when it's full */
+	.recenter,
+	.report {
+		transition:
+			bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+			opacity 0.18s,
+			transform 0.18s;
+	}
+	.recenter.hidden,
+	.report.hidden {
+		opacity: 0;
+		transform: translateY(8px);
+		pointer-events: none;
+	}
 	.ctrl {
 		width: var(--tap);
 		height: var(--tap);
@@ -358,7 +557,6 @@
 		border-radius: 50%;
 	}
 	.recenter {
-		bottom: var(--sp-3);
 		left: var(--sp-3);
 		border-radius: var(--radius-sm);
 	}
@@ -366,7 +564,6 @@
 		transform: rotate(-90deg); /* arrow points up-left like the sketch */
 	}
 	.report {
-		bottom: var(--sp-3);
 		right: var(--sp-3);
 		height: 40px;
 		gap: var(--sp-1);

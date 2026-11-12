@@ -1,7 +1,15 @@
-import { bearing, cumulative, lerp } from '#lib/geo.ts';
+import { bearing, cumulative, distance, lerp } from '#lib/geo.ts';
 import type { LngLat } from '#lib/types.ts';
 
 export type LocationMode = 'gps' | 'mock';
+
+// GPS anti-drift tuning ─────────────────────────────────────────────────────
+/** Reject fixes less precise than this (metres) once we already have a position. */
+const MAX_ACCURACY_M = 50;
+/** Minimum move (metres) to count as real; smaller changes are treated as jitter. */
+const MIN_MOVE_M = 3;
+/** Position smoothing 0–1: fraction of the way to ease toward each new fix. */
+const SMOOTHING = 0.35;
 
 /**
  * Where the rider is. Two sources behind one interface:
@@ -31,12 +39,41 @@ class Location {
 		}
 		this.#watchId = navigator.geolocation.watchPosition(
 			(p) => {
-				const next: LngLat = [p.coords.longitude, p.coords.latitude];
-				if (p.coords.heading != null && !Number.isNaN(p.coords.heading))
+				const raw: LngLat = [p.coords.longitude, p.coords.latitude];
+				const prev = this.position;
+				const speed = p.coords.speed ?? 0;
+				const accuracy = p.coords.accuracy ?? 999;
+
+				// 1. Accuracy gate: once we have a fix, drop wildly imprecise ones
+				//    (they're the main source of "teleporting" drift).
+				if (prev && accuracy > MAX_ACCURACY_M) {
+					this.error = null;
+					return;
+				}
+
+				// 2. Dead-zone: if we've barely moved relative to the fix's own
+				//    accuracy, treat it as stationary jitter and don't move.
+				const moved = prev ? distance(prev, raw) : Infinity;
+				const deadzone = Math.max(MIN_MOVE_M, accuracy * 0.5);
+				if (prev && moved < deadzone && speed < 0.5) {
+					this.speed = 0;
+					this.error = null;
+					return;
+				}
+
+				// 3. Smooth: ease toward the new fix instead of snapping to it.
+				const next: LngLat = prev ? lerp(prev, raw, SMOOTHING) : raw;
+
+				// Heading: trust the device heading when moving; else derive a
+				// bearing, but only on a real move so noise doesn't spin us.
+				if (p.coords.heading != null && !Number.isNaN(p.coords.heading) && speed > 0.5) {
 					this.heading = p.coords.heading;
-				else if (this.position) this.heading = bearing(this.position, next);
+				} else if (prev && moved > 2) {
+					this.heading = bearing(prev, next);
+				}
+
 				this.position = next;
-				this.speed = p.coords.speed ?? 0;
+				this.speed = speed;
 				this.error = null;
 			},
 			(e) => (this.error = e.message),

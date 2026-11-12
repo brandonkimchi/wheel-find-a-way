@@ -29,17 +29,65 @@ class MapViewStore {
 		if (fit) this.fitToken++;
 	}
 
+	// ── Navigation mode ─────────────────────────────────────────────────────
+	/**
+	 * True once the rider taps "Start" on a planned route. Switches the map from
+	 * free-pan planning into an active ride: tilted follow-camera, a bigger
+	 * arrow marker, and a greyed-out traversed portion of the route. Never set
+	 * automatically — only through startNavigation().
+	 */
+	navigating = $state(false);
+
+	/**
+	 * How far along `route.coordinates` the rider has progressed, as a vertex
+	 * index. Everything at or before this index is drawn greyed ("done"); the
+	 * rest stays brand-coloured. Monotonic — only ever increases during a ride
+	 * (prototype simplification; avoids snapping backwards at route crossings).
+	 */
+	progressIndex = $state(0);
+
+	/**
+	 * One-shot camera command for navigation: bumped to ask the map to frame the
+	 * rider + the start of the route when a ride begins. Same pattern as
+	 * fitToken, kept separate so it doesn't fight the planning re-fit.
+	 */
+	navCameraToken = $state(0);
+
+	/** Enter navigation mode and frame the rider + route start. */
+	startNavigation() {
+		if (!this.route) return;
+		this.navigating = true;
+		this.progressIndex = 0;
+		this.navCameraToken++;
+	}
+
+	/** Leave navigation mode, back to the planned-route view. */
+	stopNavigation() {
+		this.navigating = false;
+		this.progressIndex = 0;
+	}
+
 	/** Bike-parking spots to drop as markers. */
 	parking = $state<BikeParking[]>([]);
 
 	/** Index of the highlighted parking spot in `parking`, or null. */
 	selectedParking = $state<number | null>(null);
 
+	/**
+	 * Bottom-panel sheet state, published by Panel so the map controls (compass,
+	 * recenter, Report) can sit just above the panel and hide when it's full.
+	 */
+	panelSnap = $state<'collapsed' | 'default' | 'full'>('default');
+	/** Live panel height as a fraction (0–1) of the map area, updated during drag. */
+	panelFraction = $state(0.55);
+
 	/** Clear everything the Navigate flow put on the map. */
 	clear() {
 		this.route = null;
 		this.parking = [];
 		this.selectedParking = null;
+		this.navigating = false;
+		this.progressIndex = 0;
 	}
 }
 
