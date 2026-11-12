@@ -1,71 +1,303 @@
 <script lang="ts">
 	/**
-	 * PLACEHOLDER MAP.
+	 * Real map using MapLibre GL JS + PMTiles served from Cloudflare R2.
 	 *
-	 * Stands in for the real map until the LTA map API is wired up. It already
-	 * has everything around the map from the sketches — compass, recenter,
-	 * Report button and the rider puck — so screens can be designed and tested now.
+	 * Replaces the SVG placeholder. Renders a vector or raster basemap from a
+	 * .pmtiles file hosted on R2, shows the rider's position with a heading
+	 * cone, and has working compass / recenter / Report buttons.
 	 *
-	 * Overlays (routes, recorded trail) are drawn as SVG in a coordinate space
-	 * centred on the rider: (0,0) is the rider, roughly −50…50 each way.
-	 * When the real map arrives, replace the <svg> below with the map and
-	 * draw the same overlays as map layers instead.
+	 * Overlays (route loops, recorded trail) still use the `overlay` snippet
+	 * prop for now — they'll migrate to MapLibre GeoJSON layers next.
 	 */
 	import type { Snippet } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
+	import {
+		Map as MapLibreMap,
+		Marker,
+		LngLatBounds,
+		addProtocol,
+		setWorkerUrl,
+		type ErrorEvent,
+		type GeoJSONSource
+	} from 'maplibre-gl';
+	import maplibreglWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+	import 'maplibre-gl/dist/maplibre-gl.css';
+	import { Protocol, PMTiles } from 'pmtiles';
 	import { Compass, Navigation, TriangleAlert } from '@lucide/svelte';
 	import ReportSheet from './ReportSheet.svelte';
+	import { buildBasemapLayers } from './mapStyles.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
+	import { location } from '#lib/stores/location.svelte.ts';
+	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
+	import type { BikeParking, Route } from '#lib/types.ts';
+	import { createParkingMarker } from './bikeMarker.ts';
+	import './bikeMarker.css';
+
+	// Provide Vite's bundled worker URL to MapLibre
+	setWorkerUrl(maplibreglWorker);
 
 	interface Props {
 		/** rider heading in degrees (0 = north) — rotates the view cone */
 		heading?: number;
-		/** SVG content drawn on the map (rider-centred coordinates) */
+		/** route to draw as a line layer on the map */
+		route?: Route | null;
+		/** bumped by the caller when the map should re-fit its viewport to the route */
+		fitToken?: number;
+		/** bike-parking spots to drop as markers */
+		parking?: BikeParking[];
+		/** index of the highlighted parking spot in `parking` */
+		selectedParking?: number | null;
+		/** called when the user taps a parking marker */
+		onParkingSelect?: (index: number) => void;
+		/** SVG content drawn on the map (rider-centred coordinates, legacy) */
 		overlay?: Snippet;
 	}
 
-	let { heading = 0, overlay }: Props = $props();
+	let {
+		heading = 0,
+		route = null,
+		fitToken = 0,
+		parking = [],
+		selectedParking = null,
+		onParkingSelect,
+		overlay
+	}: Props = $props();
 	let reportOpen = $state(false);
+
+	let map: MapLibreMap | null = null;
+	let mapReady = $state(false);
+	let userMarker = $state.raw<Marker | null>(null);
+	let userCone: HTMLElement | null = null;
+	let parkingMarkers: Marker[] = [];
+	let hasFlewToUser = false;
+	let markerOnMap = false;
+	let lastFitToken = 0;
+
+	const ROUTE_SOURCE = 'active-route';
+
+	const PMTILES_URL =
+		import.meta.env.VITE_PMTILES_URL ?? 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles';
+
+	// Ask for GPS on mount so the browser permission prompt appears immediately.
+	// If the user denies, location.error will be set and the marker stays hidden.
+	location.startGps();
+
+	onMount(() => {
+		// Register the pmtiles:// protocol so MapLibre can read .pmtiles archives
+		const protocol = new Protocol();
+		addProtocol('pmtiles', protocol.tile);
+
+		// Create a shared PMTiles instance and register it with the protocol
+		// so both MapLibre's tile fetcher and our code use the same cache.
+		const p = new PMTiles(PMTILES_URL);
+		protocol.add(p);
+
+		// TODO: persist last known position to localStorage so the map can start
+		// centered on the user's location on reload, instead of DEFAULT_ORIGIN.
+		// location.startGps() is async — position is always null here on first load.
+		map = new MapLibreMap({
+			container: 'map-container',
+			zoom: 14,
+			minZoom: 10,
+			center: location.position ?? DEFAULT_ORIGIN.coord,
+			// restricts bounds to southwest corner of Singapore to northeast corner
+			maxBounds: [
+				[103.6, 1.2],
+				[104.1, 1.5]
+			],
+			attributionControl: { compact: false },
+			style: {
+				version: 8,
+				glyphs: 'https://fonts.openmaptiles.org/{fontstack}/{range}.pbf',
+				sources: {
+					basemap: {
+						type: 'vector',
+						url: `pmtiles://${PMTILES_URL}`,
+						attribution: '© OpenStreetMap contributors'
+					}
+				},
+				layers: buildBasemapLayers()
+			}
+		});
+
+		// Add MapLibre's default navigation controls (hidden — we have our own)
+		// but keep the attribution control visible (required by PMTiles/OSM licence)
+		map.on('load', () => {
+			if (!map) return;
+
+			// Empty GeoJSON source for the active route; we update its data reactively.
+			map.addSource(ROUTE_SOURCE, {
+				type: 'geojson',
+				data: { type: 'FeatureCollection', features: [] }
+			});
+			// Casing underneath, brand-coloured line on top (reads well over the basemap).
+			map.addLayer({
+				id: 'route-casing',
+				type: 'line',
+				source: ROUTE_SOURCE,
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.9 }
+			});
+			map.addLayer({
+				id: 'route-line',
+				type: 'line',
+				source: ROUTE_SOURCE,
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: { 'line-color': '#17845a', 'line-width': 5 }
+			});
+
+			// Create the user location marker (blue dot + heading cone)
+			userCone = document.createElement('div');
+			userCone.className = 'user-cone';
+			userCone.innerHTML = `
+				<svg width="40" height="40" viewBox="-20 -20 40 40" aria-hidden="true">
+					<g class="cone-group">
+						<path d="M0 0 L-7 -16 A18 18 0 0 1 7 -16 Z" fill="var(--rider)" opacity="0.18" />
+					</g>
+					<circle r="4.5" fill="var(--surface)" stroke="var(--rider)" stroke-width="1.5" />
+					<circle r="2.5" fill="var(--rider)" />
+				</svg>
+			`;
+
+			userMarker = new Marker({ element: userCone, rotationAlignment: 'map' });
+			// GPS may have already fired before the map finished loading.
+			// If we already have a position, add the marker now
+			if (location.position) {
+				userMarker.setLngLat(location.position).addTo(map);
+				map.flyTo({ center: location.position, zoom: 16, duration: 800 });
+				markerOnMap = true;
+				hasFlewToUser = true;
+			}
+
+			// Signal that layers/markers can now be synced from props.
+			mapReady = true;
+		});
+
+		map.on('error', (e: ErrorEvent) => {
+			console.error('MapLibre error:', e);
+		});
+	});
+
+	// ── Track user position ───────────────────────────────────────────────
+	// The marker is intentionally not added to the map at creation time.
+	// It becomes visible only when the first real position arrives.
+	$effect(() => {
+		const pos = location.position;
+		if (!map || !userMarker) return;
+		if (pos) {
+			userMarker.setLngLat(pos);
+			// Add to map on first fix
+			if (!markerOnMap) {
+				userMarker.addTo(map);
+				markerOnMap = true;
+			}
+			// Fly to the user only on the first position fix
+			if (!hasFlewToUser) {
+				map.flyTo({ center: pos, zoom: 16, duration: 800 });
+				hasFlewToUser = true;
+			}
+		}
+	});
+
+	// ── Rotate the heading cone ───────────────────────────────────────────
+	$effect(() => {
+		if (!userCone) return;
+		const cone = userCone.querySelector('.cone-group');
+		if (cone) cone.setAttribute('transform', `rotate(${heading})`);
+	});
+
+	// ── Draw / clear the active route line ────────────────────────────────
+	$effect(() => {
+		if (!mapReady || !map) return;
+		const src = map.getSource(ROUTE_SOURCE) as GeoJSONSource | undefined;
+		if (!src) return;
+
+		if (route && route.coordinates.length > 1) {
+			src.setData({
+				type: 'Feature',
+				properties: {},
+				geometry: { type: 'LineString', coordinates: route.coordinates }
+			});
+			// Only re-fit the viewport when the caller asks for it (a new
+			// destination). Reroutes to a parking spot bump nothing, so the map
+			// keeps the rider's current zoom/position.
+			if (fitToken !== lastFitToken) {
+				lastFitToken = fitToken;
+				const bounds = route.coordinates.reduce(
+					(b, c) => b.extend(c),
+					new LngLatBounds(route.coordinates[0], route.coordinates[0])
+				);
+				map.fitBounds(bounds, {
+					padding: { top: 60, bottom: 260, left: 40, right: 40 },
+					duration: 700
+				});
+			}
+		} else {
+			src.setData({ type: 'FeatureCollection', features: [] });
+		}
+	});
+
+	// ── Bike-parking markers ──────────────────────────────────────────────
+	$effect(() => {
+		if (!mapReady || !map) return;
+		// Rebuild markers whenever the parking list or selection changes.
+		for (const m of parkingMarkers) m.remove();
+		parkingMarkers = [];
+
+		parking.forEach((spot: BikeParking, i: number) => {
+			const marker = createParkingMarker({
+				spot,
+				selected: i === selectedParking,
+				onSelect: () => onParkingSelect?.(i)
+			});
+			marker.addTo(map!);
+			parkingMarkers.push(marker);
+		});
+	});
+
+	onDestroy(() => {
+		for (const m of parkingMarkers) m.remove();
+		parkingMarkers = [];
+		map?.remove();
+		map = null;
+	});
+
+	function recenter() {
+		const pos = location.position;
+		if (!pos) {
+			// No position yet — ask for GPS permission. The browser will show its
+			// native permission prompt. Once the first fix arrives the $effect above
+			// will add the marker and fly to the user automatically.
+			location.startGps();
+			return;
+		}
+		if (map) map.flyTo({ center: pos, zoom: 16, duration: 600 });
+		toast.show('Recentred');
+	}
+
+	function resetNorth() {
+		if (map) map.easeTo({ bearing: 0, duration: 300 });
+	}
 </script>
 
 <div class="map">
-	<svg
-		class="canvas"
-		viewBox="-50 -50 100 100"
-		preserveAspectRatio="xMidYMid slice"
-		aria-hidden="true"
-	>
-		<defs>
-			<pattern id="grid" width="8" height="8" patternUnits="userSpaceOnUse" x="-50" y="-50">
-				<path d="M8 0H0V8" fill="none" stroke="var(--map-grid)" stroke-width="0.4" />
-			</pattern>
-		</defs>
-		<rect x="-100" y="-100" width="200" height="200" fill="url(#grid)" />
+	<div id="map-container" class="canvas"></div>
 
-		{@render overlay?.()}
+	<!-- Legacy SVG overlay (still rendered but visually behind the map container) -->
+	{#if overlay}
+		<div class="overlay-layer" aria-hidden="true">
+			{@render overlay()}
+		</div>
+	{/if}
 
-		<!-- rider puck with heading cone (the "V" in the sketches) -->
-		<g transform="rotate({heading})">
-			<path d="M0 0 L-6 -13 A14 14 0 0 1 6 -13 Z" fill="var(--rider)" opacity="0.18" />
-		</g>
-		<circle r="3.4" fill="var(--surface)" stroke="var(--rider)" stroke-width="1" />
-		<circle r="2" fill="var(--rider)" />
-	</svg>
-
-	<span class="placeholder-tag">Map placeholder · LTA map goes here</span>
-
-	<button
-		class="ctrl compass"
-		type="button"
-		aria-label="Reset to north"
-		onclick={() => toast.show('Map rotation comes with the real map')}
-	>
+	<button class="ctrl compass" type="button" aria-label="Reset to north" onclick={resetNorth}>
 		<Compass size={24} />
 	</button>
 	<button
 		class="ctrl recenter"
 		type="button"
 		aria-label="Recenter on my location"
-		onclick={() => toast.show('Recentred')}
+		onclick={recenter}
 	>
 		<Navigation size={22} />
 	</button>
@@ -79,9 +311,8 @@
 
 <style>
 	.map {
-		position: relative;
-		flex: 1;
-		min-height: 0;
+		position: absolute;
+		inset: 0;
 		overflow: hidden;
 		background: var(--map-bg);
 	}
@@ -91,19 +322,21 @@
 		width: 100%;
 		height: 100%;
 	}
-	.placeholder-tag {
+	.overlay-layer {
 		position: absolute;
-		top: var(--sp-3);
-		left: var(--sp-3);
-		padding: 2px var(--sp-2);
-		border-radius: 999px;
-		background: rgb(255 255 255 / 0.7);
-		color: var(--text-muted);
-		font-size: 10px;
-		font-weight: 600;
-		letter-spacing: 0.02em;
+		inset: 0;
 		pointer-events: none;
+		opacity: 0; /* Hidden once map is live — overlays migrate to map layers next */
 	}
+
+	/* MapLibre marker styling */
+	:global(.user-cone) {
+		cursor: default;
+	}
+	:global(.user-cone svg) {
+		display: block;
+	}
+
 	.ctrl,
 	.report {
 		position: absolute;
@@ -144,5 +377,11 @@
 	}
 	.report :global(svg) {
 		color: var(--warn);
+	}
+
+	/* MapLibre controls — keep attribution but hide zoom/compass controls */
+	:global(.maplibregl-ctrl-attrib) {
+		font-size: 9px;
+		background: rgb(255 255 255 / 0.7);
 	}
 </style>

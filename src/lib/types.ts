@@ -29,5 +29,18 @@ export interface Route {
 	duration: number;
 	steps: RouteStep[];
 	/** where the route came from — shown in the UI so you know if you're on mock data */
-	source: 'mock' | 'openrouteservice';
+	source: 'mock' | 'openrouteservice' | 'onemap';
+}
+
+/** A bike-parking location near a point, from the LTA DataMall Bicycle Parking dataset. */
+export interface BikeParking {
+	/** human-readable location, e.g. "Blk 123 Tampines St 11" */
+	description: string;
+	coord: LngLat;
+	/** e.g. 'Yellow Box', 'Racks', 'MRT' — raw LTA rack type */
+	rackType: string;
+	/** number of parking slots */
+	rackCount: number;
+	/** whether the parking is sheltered from rain */
+	sheltered: boolean;
 }

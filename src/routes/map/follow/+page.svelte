@@ -3,7 +3,6 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Bike, Flame, Route as RouteIcon } from '@lucide/svelte';
-	import MapView from '#lib/map/MapView.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
 	import Chip from '#lib/components/Chip.svelte';
@@ -34,46 +33,6 @@
 		else goto(resolve('/map'));
 	}
 </script>
-
-<MapView>
-	{#snippet overlay()}
-		{#each NEARBY_ROUTES as r, i (r.id)}
-			{@const active = step === 'pick' && r.id === selectedId}
-			<!-- svelte-ignore a11y_click_events_have_key_events -->
-			<path
-				d={r.path}
-				fill="none"
-				stroke={active ? 'var(--accent)' : 'var(--text)'}
-				stroke-width={active ? 1.6 : 1}
-				stroke-linejoin="round"
-				role="button"
-				tabindex="-1"
-				style="cursor: pointer"
-				onclick={() => {
-					step = 'pick';
-					selectedId = r.id;
-				}}
-			/>
-			{#if step === 'pick'}
-				<g transform="translate({r.label[0]} {r.label[1]})">
-					<circle
-						r="3.2"
-						fill={active ? 'var(--accent)' : 'var(--surface)'}
-						stroke="var(--text)"
-						stroke-width="0.6"
-					/>
-					<text
-						y="1.4"
-						text-anchor="middle"
-						font-size="4"
-						font-weight="700"
-						fill={active ? 'var(--accent-ink)' : 'var(--text)'}>{i + 1}</text
-					>
-				</g>
-			{/if}
-		{/each}
-	{/snippet}
-</MapView>
 
 <Panel>
 	{#if step === 'browse'}
