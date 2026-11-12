@@ -85,7 +85,6 @@
 	let lastNavCameraToken = 0;
 
 	const ROUTE_SOURCE = 'active-route';
-	const DONE_SOURCE = 'done-route'; // traversed portion, greyed in nav mode
 
 	// Flip to true to show a live on-map readout of heading / speed / applied rotation
 	const DEBUG = false;
@@ -149,12 +148,6 @@
 				type: 'geojson',
 				data: { type: 'FeatureCollection', features: [] }
 			});
-			// Separate source for the already-ridden portion (nav mode), so we can
-			// grey it out independently of the remaining route ahead.
-			map.addSource(DONE_SOURCE, {
-				type: 'geojson',
-				data: { type: 'FeatureCollection', features: [] }
-			});
 			// Casing underneath, brand-coloured line on top (reads well over the basemap).
 			map.addLayer({
 				id: 'route-casing',
@@ -169,15 +162,6 @@
 				source: ROUTE_SOURCE,
 				layout: { 'line-cap': 'round', 'line-join': 'round' },
 				paint: { 'line-color': '#17845a', 'line-width': 5 }
-			});
-			// Traversed portion, drawn on top so it visibly greys out the route
-			// behind the rider as they progress.
-			map.addLayer({
-				id: 'route-done',
-				type: 'line',
-				source: DONE_SOURCE,
-				layout: { 'line-cap': 'round', 'line-join': 'round' },
-				paint: { 'line-color': '#9aa5a0', 'line-width': 5, 'line-opacity': 0.9 }
 			});
 
 			// Create the user location marker. It holds BOTH visuals and we toggle
@@ -346,8 +330,7 @@
 	$effect(() => {
 		if (!mapReady || !map) return;
 		const src = map.getSource(ROUTE_SOURCE) as GeoJSONSource | undefined;
-		const doneSrc = map.getSource(DONE_SOURCE) as GeoJSONSource | undefined;
-		if (!src || !doneSrc) return;
+		if (!src) return;
 
 		if (route && route.coordinates.length > 1) {
 			src.setData({
@@ -355,20 +338,6 @@
 				properties: {},
 				geometry: { type: 'LineString', coordinates: route.coordinates }
 			});
-
-			// Grey the traversed portion while navigating. We draw coords[0..idx]
-			// as the "done" line on top; outside nav mode it's empty.
-			const idx = mapView.navigating ? mapView.progressIndex : 0;
-			const done = idx > 0 ? route.coordinates.slice(0, idx + 1) : [];
-			doneSrc.setData(
-				done.length > 1
-					? {
-							type: 'Feature',
-							properties: {},
-							geometry: { type: 'LineString', coordinates: done }
-						}
-					: { type: 'FeatureCollection', features: [] }
-			);
 
 			// Only re-fit the viewport when the caller asks for it (a new
 			// destination). Reroutes to a parking spot bump nothing, so the map
@@ -387,7 +356,6 @@
 			}
 		} else {
 			src.setData({ type: 'FeatureCollection', features: [] });
-			doneSrc.setData({ type: 'FeatureCollection', features: [] });
 		}
 	});
 
