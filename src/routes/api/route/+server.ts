@@ -1,6 +1,7 @@
 import { json, error } from '@sveltejs/kit';
-import { ORS_API_KEY, ONEMAP_KEY } from '$app/env/private';
+import { ORS_API_KEY, ONEMAP_KEY, ONEMAP_EMAIL, ONEMAP_PASSWORD } from '$app/env/private';
 import { mockRoute } from '#lib/mocks/mockRoute.ts';
+import { getOneMapToken, hasOneMapCredentials } from '#lib/server/onemapAuth.ts';
 import { decodePolyline, nearestIndex } from '#lib/geo.ts';
 import type { LngLat, Maneuver, Place, Route, RouteStep } from '#lib/types.ts';
 import type { RequestHandler } from './$types';
@@ -10,7 +11,7 @@ import type { RequestHandler } from './$types';
  *
  * Runs on the server, so the routing API key never reaches the browser.
  * Providers are tried in order and fall back to the mock router on failure:
- *   1. ONEMAP_KEY set → OneMap cycling route (Singapore)
+ *   1. ONEMAP_EMAIL + ONEMAP_PASSWORD (auto-renewing) or ONEMAP_KEY set → OneMap cycling route (Singapore)
  *   2. ORS_API_KEY set → OpenRouteService cycling route
  *   3. otherwise       → mock route (works offline, good for UI work)
  * Swap in OneMap / GraphHopper here later without touching the UI.
@@ -20,9 +21,10 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 	if (!body?.from?.coord || !body?.to?.coord) error(400, 'Expected { from, to } with coords');
 	const { from, to } = body;
 
-	if (ONEMAP_KEY) {
+	const oneMapCreds = { email: ONEMAP_EMAIL, password: ONEMAP_PASSWORD, token: ONEMAP_KEY };
+	if (hasOneMapCredentials(oneMapCreds)) {
 		try {
-			return json(await oneMap(from, to, ONEMAP_KEY, fetch));
+			return json(await oneMap(from, to, await getOneMapToken(oneMapCreds, fetch), fetch));
 		} catch (e) {
 			console.error('OneMap routing failed, trying next provider:', e);
 		}

@@ -12,7 +12,16 @@ export const variables = defineEnvVars({
 	},
 	ONEMAP_KEY: {
 		description:
-			'OneMap API token (JWT) for real Singapore cycling routes. Leave unset to use the mock router.',
+			'OneMap API token (JWT) for real Singapore cycling routes. Expires after ~3 days; prefer ONEMAP_EMAIL + ONEMAP_PASSWORD. Leave unset to use the mock router.',
+		schema: (value) => value || undefined
+	},
+	ONEMAP_EMAIL: {
+		description:
+			'OneMap account email. With ONEMAP_PASSWORD, tokens are fetched and renewed automatically.',
+		schema: (value) => value || undefined
+	},
+	ONEMAP_PASSWORD: {
+		description: 'OneMap account password. Used with ONEMAP_EMAIL.',
 		schema: (value) => value || undefined
 	},
 	LTA_KEY: {
