@@ -2,7 +2,8 @@
 	// Saved Routes — Community (bookmarked), Recorded (your rides), Planned (your plans)
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { ChevronLeft, Plus } from '@lucide/svelte';
+	import { Plus } from '@lucide/svelte';
+	import PillTabs from '#lib/components/PillTabs.svelte';
 	import RouteListItem from '#lib/components/RouteListItem.svelte';
 	import { listBookmarked, listMine, type SavedRoute } from '#lib/services/routes.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
@@ -45,22 +46,7 @@
 </script>
 
 <div class="page">
-	<div class="tabs">
-		<button type="button" class="back" aria-label="Back" onclick={() => goto(resolve('/profile'))}>
-			<ChevronLeft size={26} />
-		</button>
-		{#each TABS as t (t.id)}
-			<button
-				type="button"
-				class="tab"
-				class:active={tab === t.id}
-				aria-pressed={tab === t.id}
-				onclick={() => (tab = t.id)}
-			>
-				{t.label}
-			</button>
-		{/each}
-	</div>
+	<PillTabs tabs={TABS} bind:value={tab} onback={() => goto(resolve('/profile'))} />
 
 	<div class="list">
 		{#if tab === 'planned'}
@@ -85,35 +71,6 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-	}
-	.tabs {
-		display: flex;
-		align-items: center;
-		gap: var(--sp-2);
-		padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-1);
-		background: var(--surface);
-		border-bottom: 1px solid var(--border);
-	}
-	.back {
-		display: flex;
-		padding: var(--sp-1);
-		border: none;
-		background: none;
-		cursor: pointer;
-	}
-	.tab {
-		flex: 1;
-		height: 36px;
-		border: 1.5px solid var(--border-strong);
-		border-radius: 999px;
-		background: var(--surface);
-		font-size: var(--fs-sm);
-		font-weight: 700;
-		cursor: pointer;
-	}
-	.tab.active {
-		background: var(--border-strong);
-		color: var(--surface);
 	}
 	.list {
 		flex: 1;
