@@ -128,11 +128,13 @@
 			<ul>
 				{#each shown as person (person.id)}
 					<li>
-						<CircleUser size={40} strokeWidth={1.4} />
-						<div class="who">
-							<span class="name">{person.username}</span>
-							<span class="km"><Bike size={14} /> {Math.round(person.total_km)} km</span>
-						</div>
+						<a class="person" href={resolve('/people/[id]', { id: person.id })}>
+							<CircleUser size={40} strokeWidth={1.4} />
+							<span class="who">
+								<span class="name">{person.username}</span>
+								<span class="km"><Bike size={14} /> {Math.round(person.total_km)} km</span>
+							</span>
+						</a>
 						<button
 							type="button"
 							class="follow"
@@ -194,6 +196,15 @@
 		gap: var(--sp-3);
 		padding: var(--sp-2) var(--sp-4);
 		border-bottom: 1px solid var(--border);
+	}
+	.person {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: var(--sp-3);
+		color: inherit;
+		text-decoration: none;
 	}
 	.who {
 		flex: 1;

@@ -130,7 +130,9 @@
 		{#if route}
 			<CircleUser size={34} strokeWidth={1.5} />
 			<div class="titles">
-				<span class="author">{route.author?.username ?? 'Unknown'}</span>
+				<a class="author" href={resolve('/people/[id]', { id: route.user_id })}>
+					{route.author?.username ?? 'Unknown'}
+				</a>
 				<span class="name">{route.name}</span>
 			</div>
 		{/if}
@@ -226,6 +228,10 @@
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
+	}
+	a.author {
+		color: inherit;
+		text-decoration: none;
 	}
 	.author {
 		font-size: var(--fs-lg);

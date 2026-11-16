@@ -1,5 +1,6 @@
 <script lang="ts">
 	// Reviews on the route detail screen: your rating + comment form, then everyone's reviews.
+	import { resolve } from '$app/paths';
 	import { CircleUser } from '@lucide/svelte';
 	import StarRating from './StarRating.svelte';
 	import { deleteReview, listReviews, saveReview, type Review } from '#lib/services/reviews.ts';
@@ -107,7 +108,9 @@
 				<li>
 					<div class="who">
 						<CircleUser size={22} strokeWidth={1.5} />
-						<strong>{r.author?.username ?? 'Unknown'}</strong>
+						<a class="reviewer" href={resolve('/people/[id]', { id: r.user_id })}>
+							{r.author?.username ?? 'Unknown'}
+						</a>
 						<StarRating value={r.rating} size={13} />
 						<span class="date">{when(r.updated_at)}</span>
 					</div>
@@ -193,6 +196,11 @@
 		flex-wrap: wrap;
 		gap: var(--sp-2);
 		font-size: var(--fs-sm);
+	}
+	.reviewer {
+		color: inherit;
+		font-weight: 700;
+		text-decoration: none;
 	}
 	.date {
 		margin-left: auto;

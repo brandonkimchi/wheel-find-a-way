@@ -23,6 +23,42 @@ function me() {
 	return auth.user.id;
 }
 
+/** One person's profile, or null if there's no such account. */
+export async function getPerson(id: string): Promise<Person | null> {
+	const { data, error } = await db().from('profiles').select(PERSON).eq('id', id).maybeSingle();
+	if (error) throw error;
+	return data as Person | null;
+}
+
+/** How many people follow them, and how many they follow. */
+export async function followCounts(id: string) {
+	const count = async (column: 'follower_id' | 'following_id') => {
+		const { count, error } = await db()
+			.from('follows')
+			.select('*', { count: 'exact', head: true })
+			.eq(column, id);
+		if (error) throw error;
+		return count ?? 0;
+	};
+	const [followers, following] = await Promise.all([count('following_id'), count('follower_id')]);
+	return { followers, following };
+}
+
+/** Whether you follow them, and whether they follow you. */
+export async function relationship(id: string) {
+	const { data, error } = await db()
+		.from('follows')
+		.select('follower_id, following_id')
+		.or(
+			`and(follower_id.eq.${me()},following_id.eq.${id}),and(follower_id.eq.${id},following_id.eq.${me()})`
+		);
+	if (error) throw error;
+	return {
+		youFollow: data.some((r) => r.follower_id === me()),
+		followsYou: data.some((r) => r.follower_id === id)
+	};
+}
+
 /** People who follow you. */
 export async function listFollowers(): Promise<Person[]> {
 	const { data, error } = await db()
