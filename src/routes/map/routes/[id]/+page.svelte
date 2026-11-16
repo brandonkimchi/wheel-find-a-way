@@ -20,21 +20,19 @@
 	import Panel from '#lib/components/Panel.svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import {
-		bookmarkIds,
 		deleteRoute,
 		getRoute,
-		setBookmark,
 		setPublic,
 		toMapRoute,
 		type SavedRoute
 	} from '#lib/services/routes.ts';
 	import { shareRoute } from '#lib/services/share.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { bookmarks } from '#lib/stores/bookmarks.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 
 	let route = $state<SavedRoute | null>(null);
-	let bookmarked = $state(false);
 	let missing = $state(false);
 	let busy = $state(false);
 
@@ -43,10 +41,10 @@
 	$effect(() => {
 		const id = page.params.id;
 		if (!auth.user || !id) return;
-		Promise.all([getRoute(id), bookmarkIds()])
-			.then(([r, ids]) => {
+		bookmarks.load();
+		getRoute(id)
+			.then((r) => {
 				route = r;
-				bookmarked = ids.has(r.id);
 				mapView.setRoute(toMapRoute(r), true);
 			})
 			.catch((e) => {
@@ -91,12 +89,7 @@
 		}
 	}
 
-	const toggleBookmark = () =>
-		run(async () => {
-			await setBookmark(route!.id, !bookmarked);
-			bookmarked = !bookmarked;
-			toast.show(bookmarked ? 'Saved to your routes' : 'Removed from saved');
-		}, 'Could not update bookmark');
+	const saved = $derived(route ? bookmarks.has(route.id) : false);
 
 	const togglePublic = () =>
 		run(async () => {
@@ -165,19 +158,17 @@
 					/>
 					Share to community
 				</label>
-			{:else}
-				<button
-					type="button"
-					class="round"
-					class:on={bookmarked}
-					aria-label={bookmarked ? 'Remove bookmark' : 'Bookmark route'}
-					aria-pressed={bookmarked}
-					disabled={busy}
-					onclick={toggleBookmark}
-				>
-					<Bookmark size={20} fill={bookmarked ? 'currentColor' : 'none'} />
-				</button>
 			{/if}
+			<button
+				type="button"
+				class="round"
+				class:on={saved}
+				aria-label={saved ? 'Remove from saved' : 'Save route'}
+				aria-pressed={saved}
+				onclick={() => bookmarks.toggle(route!.id)}
+			>
+				<Bookmark size={20} fill={saved ? 'currentColor' : 'none'} />
+			</button>
 			<button
 				type="button"
 				class="round"
