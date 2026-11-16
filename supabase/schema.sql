@@ -39,3 +39,14 @@ $$;
 create trigger on_auth_user_created
 	after insert on auth.users
 	for each row execute function public.handle_new_user();
+
+-- Accounts created before this file was run have no profile yet: add them.
+insert into public.profiles (id, username)
+select
+	id,
+	coalesce(
+		nullif(raw_user_meta_data ->> 'username', ''),
+		'user_' || left(replace(id::text, '-', ''), 8)
+	)
+from auth.users
+on conflict (id) do nothing;

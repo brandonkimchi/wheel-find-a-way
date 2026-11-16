@@ -1,61 +1,49 @@
 <script lang="ts">
-	import { Bookmark, CircleUser, MessageSquare, Share, Star } from '@lucide/svelte';
-	import type { FeedPost } from '#lib/mocks/data.ts';
-	import { toast } from '#lib/stores/toast.svelte.ts';
+	import { resolve } from '$app/paths';
+	import { Bookmark, CircleUser, Share } from '@lucide/svelte';
+	import { formatDistance, formatDuration } from '#lib/geo.ts';
+	import { thumbPath, type SavedRoute } from '#lib/services/routes.ts';
+	import { shareRoute } from '#lib/services/share.ts';
 	import RouteThumb from './RouteThumb.svelte';
 
-	let { post }: { post: FeedPost } = $props();
-	let saved = $state(false);
-
-	async function share() {
-		const text = `${post.from} → ${post.to} · ${post.km} km on WheelFindAWay`;
-		if (navigator.share) {
-			await navigator.share({ title: 'WheelFindAWay route', text }).catch(() => {});
-		} else {
-			toast.show('Sharing not supported in this browser');
-		}
+	interface Props {
+		route: SavedRoute;
+		/** null hides the bookmark button (your own route) */
+		bookmarked: boolean | null;
+		onbookmark: () => void;
 	}
+
+	let { route, bookmarked, onbookmark }: Props = $props();
+	const href = $derived(resolve('/map/routes/[id]', { id: route.id }));
 </script>
 
 <article class="card">
 	<header class="author">
 		<CircleUser size={36} strokeWidth={1.6} />
-		<span class="name">{post.author}</span>
+		<span class="name">{route.author?.username ?? 'Unknown'}</span>
 	</header>
 
-	<p class="route">{post.from} → {post.to}</p>
-	<p class="meta">{post.km} km · {post.minutes} mins</p>
-
-	<RouteThumb path={post.path} />
+	<a class="body" {href}>
+		<p class="route">{route.name}</p>
+		<p class="meta">{formatDistance(route.distance_m)} · {formatDuration(route.duration_s)}</p>
+		<RouteThumb path={thumbPath(route.coordinates)} />
+	</a>
 
 	<footer class="actions">
-		<button
-			class="pill"
-			type="button"
-			aria-label="Rating {post.rating}, {post.ratingCount} ratings"
-		>
-			<Star size={18} />
-			{post.rating} ({post.ratingCount})
-		</button>
-		<button class="pill" type="button" aria-label="{post.comments} comments">
-			<MessageSquare size={18} />
-			{post.comments}
-		</button>
 		<span class="spacer"></span>
-		<button
-			class="round"
-			class:on={saved}
-			type="button"
-			aria-label={saved ? 'Remove bookmark' : 'Bookmark route'}
-			aria-pressed={saved}
-			onclick={() => {
-				saved = !saved;
-				toast.show(saved ? 'Saved to your routes' : 'Removed from saved');
-			}}
-		>
-			<Bookmark size={20} fill={saved ? 'currentColor' : 'none'} />
-		</button>
-		<button class="round" type="button" aria-label="Share route" onclick={share}>
+		{#if bookmarked !== null}
+			<button
+				class="round"
+				class:on={bookmarked}
+				type="button"
+				aria-label={bookmarked ? 'Remove bookmark' : 'Bookmark route'}
+				aria-pressed={bookmarked}
+				onclick={onbookmark}
+			>
+				<Bookmark size={20} fill={bookmarked ? 'currentColor' : 'none'} />
+			</button>
+		{/if}
+		<button class="round" type="button" aria-label="Share route" onclick={() => shareRoute(route)}>
 			<Share size={20} />
 		</button>
 	</footer>
@@ -77,6 +65,11 @@
 		font-size: var(--fs-lg);
 		font-weight: 700;
 	}
+	.body {
+		display: block;
+		color: inherit;
+		text-decoration: none;
+	}
 	.route {
 		margin: var(--sp-3) 0 0;
 		font-weight: 700;
@@ -95,26 +88,16 @@
 	.spacer {
 		flex: 1;
 	}
-	.pill,
 	.round {
+		width: 40px;
 		height: 40px;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: var(--sp-1);
 		border: 1.5px solid var(--border-strong);
-		background: var(--surface);
-		font-size: var(--fs-sm);
-		font-weight: 700;
-		cursor: pointer;
-	}
-	.pill {
-		padding: 0 var(--sp-3);
-		border-radius: var(--radius-sm);
-	}
-	.round {
-		width: 40px;
 		border-radius: 50%;
+		background: var(--surface);
+		cursor: pointer;
 	}
 	.round.on {
 		color: var(--accent);

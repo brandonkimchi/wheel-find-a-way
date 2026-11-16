@@ -8,15 +8,15 @@
 
 	let { children }: LayoutProps = $props();
 
-	const section = $derived(
-		page.url.pathname.startsWith('/map')
-			? 'Map View'
-			: page.url.pathname.startsWith('/profile')
-				? 'Profile'
-				: page.url.pathname === '/login' || page.url.pathname === '/signup'
-					? 'Login'
-					: 'Home Feed'
-	);
+	const section = $derived.by(() => {
+		const p = page.url.pathname;
+		if (p === '/map/plan') return 'Route Planner';
+		if (p.startsWith('/map')) return 'Map View';
+		if (p === '/profile/saved') return 'Saved Routes';
+		if (p.startsWith('/profile')) return 'Profile';
+		if (p === '/login' || p === '/signup') return 'Login';
+		return 'Home Feed';
+	});
 </script>
 
 <svelte:head>
