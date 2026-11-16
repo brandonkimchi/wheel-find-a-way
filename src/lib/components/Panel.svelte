@@ -48,6 +48,27 @@
 		}
 	});
 
+	// The fixed bar (handle=false, e.g. Ride & Record) has no snap points, so measure
+	// its real height and publish that; otherwise the map's recenter/Report buttons
+	// keep the swipeable panel's default spot and float halfway up the screen.
+	$effect(() => {
+		if (handle || !section) return;
+		const el = section;
+		const container = el.parentElement;
+		if (!container) return;
+		const update = () => {
+			if (!container.clientHeight) return;
+			mapView.panelSnap = 'default';
+			mapView.panelFraction = el.offsetHeight / container.clientHeight;
+		};
+		update();
+		// re-measure when the bar changes size (e.g. the "No GPS here" note appears)
+		const ro = new ResizeObserver(update);
+		ro.observe(el);
+		ro.observe(container);
+		return () => ro.disconnect();
+	});
+
 	// Live height as a fraction (0–1) of the container. Null = use the snap
 	// state's value (CSS transitions it); a number = follow the finger mid-drag.
 	let dragFrac = $state<number | null>(null);
@@ -72,7 +93,7 @@
 
 	// Publish sheet state to the shared map store so the map controls can sit
 	// just above the panel and hide when it's full. Only the swipeable panels
-	// (handle=true) publish; the record screen's fixed bar (handle=false) doesn't.
+	// (handle=true) publish here; the fixed bar (handle=false) publishes its measured height above.
 	$effect(() => {
 		if (handle) mapView.panelSnap = snap;
 	});
