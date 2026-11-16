@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Reviews on the route detail screen: your rating + comment form, then everyone's reviews.
 	import { resolve } from '$app/paths';
-	import { CircleUser } from '@lucide/svelte';
+	import {} from '@lucide/svelte';
+	import Avatar from './Avatar.svelte';
 	import StarRating from './StarRating.svelte';
 	import { deleteReview, listReviews, saveReview, type Review } from '#lib/services/reviews.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
@@ -107,7 +108,7 @@
 			{#each others as r (r.user_id)}
 				<li>
 					<div class="who">
-						<CircleUser size={22} strokeWidth={1.5} />
+						<Avatar url={r.author?.avatar_url} size={22} />
 						<a class="reviewer" href={resolve('/people/[id]', { id: r.user_id })}>
 							{r.author?.username ?? 'Unknown'}
 						</a>

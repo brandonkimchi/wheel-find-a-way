@@ -8,13 +8,13 @@
 		Bike,
 		Bookmark,
 		ChevronLeft,
-		CircleUser,
 		MapPin,
 		MessageSquare,
 		Share,
 		Star,
 		Trash2
 	} from '@lucide/svelte';
+	import Avatar from '#lib/components/Avatar.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import RouteReviews from '#lib/components/RouteReviews.svelte';
 	import Panel from '#lib/components/Panel.svelte';
@@ -128,7 +128,7 @@
 			<ChevronLeft size={26} />
 		</button>
 		{#if route}
-			<CircleUser size={34} strokeWidth={1.5} />
+			<Avatar url={route.author?.avatar_url} size={34} />
 			<div class="titles">
 				<a class="author" href={resolve('/people/[id]', { id: route.user_id })}>
 					{route.author?.username ?? 'Unknown'}

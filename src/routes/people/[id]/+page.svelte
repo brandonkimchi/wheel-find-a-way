@@ -3,7 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { Bike, ChevronLeft, CircleUser } from '@lucide/svelte';
+	import { Bike, ChevronLeft } from '@lucide/svelte';
+	import Avatar from '#lib/components/Avatar.svelte';
 	import RouteListItem from '#lib/components/RouteListItem.svelte';
 	import {
 		follow,
@@ -101,7 +102,7 @@
 	{:else}
 		<div class="scroll">
 			<header class="me">
-				<CircleUser size={84} strokeWidth={1.2} />
+				<Avatar url={person.avatar_url} size={84} stroke={1.2} />
 				<div class="who">
 					<h2>{person.username}</h2>
 					<p class="km"><Bike size={18} /> {Math.round(person.total_km)} km</p>

@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { Bookmark, CircleUser, MessageSquare, Share, Star } from '@lucide/svelte';
+	import { Bookmark, MessageSquare, Share, Star } from '@lucide/svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import { thumbPath, type SavedRoute } from '#lib/services/routes.ts';
 	import { shareRoute } from '#lib/services/share.ts';
+	import Avatar from './Avatar.svelte';
 	import RouteThumb from './RouteThumb.svelte';
 
 	interface Props {
@@ -19,7 +20,7 @@
 
 <article class="card">
 	<a class="author" href={resolve('/people/[id]', { id: route.user_id })}>
-		<CircleUser size={36} strokeWidth={1.6} />
+		<Avatar url={route.author?.avatar_url} size={36} stroke={1.6} />
 		<span class="name">{route.author?.username ?? 'Unknown'}</span>
 	</a>
 

@@ -7,23 +7,20 @@
 		ChevronRight,
 		CircleUser,
 		ClipboardList,
-		LogOut,
 		Route,
 		Settings,
 		Star,
 		TriangleAlert,
 		UserCheck
 	} from '@lucide/svelte';
+	import Avatar from '#lib/components/Avatar.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
 
 	// Not signed in → send to the login screen.
 	$effect(() => {
 		if (supabase && auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
 	});
-
-	const soon = () => toast.show('Coming soon');
 
 	const menu = [
 		{
@@ -39,7 +36,7 @@
 			onclick: () => goto(resolve('/profile/hazards'))
 		},
 		{ label: 'My reviews', icon: Star, onclick: () => goto(resolve('/profile/reviews')) },
-		{ label: 'Settings', icon: Settings, onclick: soon }
+		{ label: 'Settings', icon: Settings, onclick: () => goto(resolve('/profile/settings')) }
 	];
 
 	const km = $derived(Math.round(auth.profile?.total_km ?? 0));
@@ -54,7 +51,9 @@
 {:else if auth.user}
 	<div class="profile">
 		<header class="me">
-			<CircleUser size={84} strokeWidth={1.2} />
+			<a href={resolve('/profile/settings')} class="photo" aria-label="Change profile photo">
+				<Avatar url={auth.profile?.avatar_url} size={84} stroke={1.2} />
+			</a>
 			<div>
 				<h2>{auth.profile?.username ?? '…'}</h2>
 				<p class="km"><Bike size={18} /> {km} km</p>
@@ -72,10 +71,6 @@
 				</li>
 			{/each}
 		</ul>
-
-		<button type="button" class="logout" onclick={() => auth.signOut()}>
-			<LogOut size={18} /> Log out
-		</button>
 	</div>
 {/if}
 
@@ -112,6 +107,10 @@
 		gap: var(--sp-4);
 		padding: var(--sp-5) var(--sp-4);
 		background: var(--surface);
+	}
+	.photo {
+		display: flex;
+		color: inherit;
 	}
 	.me h2 {
 		margin: 0;
@@ -156,19 +155,5 @@
 	}
 	.menu :global(.chev) {
 		color: var(--text-muted);
-	}
-
-	.logout {
-		align-self: center;
-		margin: var(--sp-5) 0;
-		display: flex;
-		align-items: center;
-		gap: var(--sp-2);
-		padding: var(--sp-2) var(--sp-4);
-		border: none;
-		background: none;
-		color: var(--danger);
-		font-weight: 600;
-		cursor: pointer;
 	}
 </style>
