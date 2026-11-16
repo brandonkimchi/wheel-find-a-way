@@ -2,6 +2,7 @@
  * Saved routes in Supabase (tables in supabase/02_routes.sql):
  * recorded rides, planned routes, the community feed and bookmarks.
  */
+import { distance } from '#lib/geo.ts';
 import { auth } from '#lib/stores/auth.svelte.ts';
 import { supabase } from '#lib/supabase.ts';
 import type { LngLat, Place, Route, RouteStep } from '#lib/types.ts';
@@ -20,6 +21,9 @@ export interface SavedRoute {
 	duration_s: number;
 	is_public: boolean;
 	created_at: string;
+	/** first point of the line (generated columns, supabase/06_route_start.sql) */
+	start_lng?: number;
+	start_lat?: number;
 	author: { username: string } | null;
 }
 
@@ -62,6 +66,55 @@ export async function listMine(kind: RouteKind): Promise<SavedRoute[]> {
 		.eq('user_id', me())
 		.eq('kind', kind)
 		.order('created_at', { ascending: false });
+	if (error) throw error;
+	return data as SavedRoute[];
+}
+
+/** Your latest routes, recorded or planned. */
+export async function listRecent(limit = 5): Promise<SavedRoute[]> {
+	const { data, error } = await db()
+		.from('routes')
+		.select(COLUMNS)
+		.eq('user_id', me())
+		.order('created_at', { ascending: false })
+		.limit(limit);
+	if (error) throw error;
+	return data as SavedRoute[];
+}
+
+/** Shared routes (and your own) that start within about `km` of a point, closest first. */
+export async function listNearby(at: LngLat, km = 5): Promise<SavedRoute[]> {
+	const dLat = km / 111.32;
+	const dLng = dLat / Math.cos((at[1] * Math.PI) / 180);
+	// RLS already limits this to shared routes and your own
+	const { data, error } = await db()
+		.from('routes')
+		.select(COLUMNS)
+		.gte('start_lat', at[1] - dLat)
+		.lte('start_lat', at[1] + dLat)
+		.gte('start_lng', at[0] - dLng)
+		.lte('start_lng', at[0] + dLng)
+		.limit(50);
+	if (error) throw error;
+	return (data as SavedRoute[])
+		.map((r) => ({ r, d: distance(at, r.coordinates[0]) }))
+		.filter(({ d }) => d <= km * 1000)
+		.sort((a, b) => a.d - b.d)
+		.slice(0, 20)
+		.map(({ r }) => r);
+}
+
+/** Shared routes (and your own) whose name contains the text. */
+export async function searchRoutes(text: string): Promise<SavedRoute[]> {
+	// escape LIKE wildcards so "a_b" matches literally
+	const needle = text.trim().replace(/[\\%_]/g, (c) => `\\${c}`);
+	if (!needle) return [];
+	const { data, error } = await db()
+		.from('routes')
+		.select(COLUMNS)
+		.ilike('name', `%${needle}%`)
+		.order('created_at', { ascending: false })
+		.limit(20);
 	if (error) throw error;
 	return data as SavedRoute[];
 }
