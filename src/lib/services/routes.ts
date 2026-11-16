@@ -28,7 +28,7 @@ export interface SavedRoute {
 	rating_avg?: number | null;
 	rating_count?: number;
 	comment_count?: number;
-	author: { username: string } | null;
+	author: { username: string; avatar_url: string | null } | null;
 }
 
 export type NewRoute = Pick<
@@ -38,7 +38,7 @@ export type NewRoute = Pick<
 
 // Name the foreign key: saved_routes also links routes to profiles (as bookmarkers),
 // so a bare `profiles(...)` is ambiguous and Supabase rejects the query.
-const COLUMNS = '*, author:profiles!routes_user_id_fkey(username)';
+const COLUMNS = '*, author:profiles!routes_user_id_fkey(username, avatar_url)';
 
 function db() {
 	if (!supabase) throw new Error('Accounts are not set up');

@@ -3,7 +3,8 @@
 	// plus a username search to find people to follow.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { Bike, CircleUser, Search } from '@lucide/svelte';
+	import { Bike, Search } from '@lucide/svelte';
+	import Avatar from '#lib/components/Avatar.svelte';
 	import PillTabs from '#lib/components/PillTabs.svelte';
 	import {
 		follow,
@@ -129,7 +130,7 @@
 				{#each shown as person (person.id)}
 					<li>
 						<a class="person" href={resolve('/people/[id]', { id: person.id })}>
-							<CircleUser size={40} strokeWidth={1.4} />
+							<Avatar url={person.avatar_url} size={40} stroke={1.4} />
 							<span class="who">
 								<span class="name">{person.username}</span>
 								<span class="km"><Bike size={14} /> {Math.round(person.total_km)} km</span>

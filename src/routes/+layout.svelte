@@ -16,6 +16,7 @@
 		if (p === '/profile/friends') return 'Friends';
 		if (p === '/profile/hazards') return 'Reported Hazards';
 		if (p === '/profile/reviews') return 'My Reviews';
+		if (p === '/profile/settings') return 'Settings';
 		if (p.startsWith('/profile') || p.startsWith('/people')) return 'Profile';
 		if (p === '/login' || p === '/signup') return 'Login';
 		return 'Home Feed';

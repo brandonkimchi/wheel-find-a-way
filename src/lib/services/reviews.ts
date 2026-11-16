@@ -12,7 +12,7 @@ export interface Review {
 	comment: string;
 	created_at: string;
 	updated_at: string;
-	author: { username: string } | null;
+	author: { username: string; avatar_url: string | null } | null;
 }
 
 /** One of your reviews, with the route it's about. */
@@ -34,7 +34,7 @@ function me() {
 export async function listReviews(routeId: string): Promise<Review[]> {
 	const { data, error } = await db()
 		.from('reviews')
-		.select('*, author:profiles!reviews_user_id_fkey(username)')
+		.select('*, author:profiles!reviews_user_id_fkey(username, avatar_url)')
 		.eq('route_id', routeId)
 		.order('updated_at', { ascending: false });
 	if (error) throw error;
@@ -46,7 +46,7 @@ export async function myReviews(): Promise<MyReview[]> {
 	const { data, error } = await db()
 		.from('reviews')
 		.select(
-			'*, author:profiles!reviews_user_id_fkey(username), route:routes!reviews_route_id_fkey(id, name)'
+			'*, author:profiles!reviews_user_id_fkey(username, avatar_url), route:routes!reviews_route_id_fkey(id, name)'
 		)
 		.eq('user_id', me())
 		.order('updated_at', { ascending: false });

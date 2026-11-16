@@ -6,6 +6,7 @@ export interface Profile {
 	id: string;
 	username: string;
 	total_km: number;
+	avatar_url: string | null;
 }
 
 /** The signed-in user and their profile, kept in sync with Supabase. */
@@ -31,7 +32,7 @@ class AuthState {
 		}
 		const { data, error } = await supabase
 			.from('profiles')
-			.select('id, username, total_km')
+			.select('id, username, total_km, avatar_url')
 			.eq('id', this.user.id)
 			.single();
 		if (error) console.error('Could not load profile:', error.message);

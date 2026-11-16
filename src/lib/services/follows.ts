@@ -9,9 +9,10 @@ export interface Person {
 	id: string;
 	username: string;
 	total_km: number;
+	avatar_url: string | null;
 }
 
-const PERSON = 'id, username, total_km';
+const PERSON = 'id, username, total_km, avatar_url';
 
 function db() {
 	if (!supabase) throw new Error('Accounts are not set up');
