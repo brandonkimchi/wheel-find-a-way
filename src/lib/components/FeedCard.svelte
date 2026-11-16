@@ -22,6 +22,7 @@
 	<a class="body" {href}>
 		<p class="route">{route.name}</p>
 		<p class="meta">{formatDistance(route.distance_m)} · {formatDuration(route.duration_s)}</p>
+		{#if route.description}<p class="description">{route.description}</p>{/if}
 		<RouteThumb path={thumbPath(route.coordinates)} />
 	</a>
 
@@ -67,6 +68,18 @@
 		width: fit-content;
 		color: inherit;
 		text-decoration: none;
+	}
+	/* the owner's notes, cut to two lines in the feed */
+	.description {
+		/* tuck under the distance line, keep the gap above the map */
+		margin: calc(-1 * var(--sp-2)) 0 var(--sp-3);
+		color: var(--text);
+		font-size: var(--fs-sm);
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
 	}
 	.name {
 		font-size: var(--fs-lg);

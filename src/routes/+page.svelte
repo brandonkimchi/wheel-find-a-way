@@ -2,6 +2,7 @@
 	// 1. Home Feed — routes people shared to the community, from everyone or just people you follow
 	import { resolve } from '$app/paths';
 	import FeedCard from '#lib/components/FeedCard.svelte';
+	import LoadError from '#lib/components/LoadError.svelte';
 	import PillTabs from '#lib/components/PillTabs.svelte';
 	import { listFollowing } from '#lib/services/follows.ts';
 	import { listFeed, type SavedRoute } from '#lib/services/routes.ts';
@@ -11,6 +12,8 @@
 
 	let routes = $state<SavedRoute[] | null>(null);
 	let failed = $state(false);
+	/** bumped by "Try again" to load again */
+	let attempt = $state(0);
 
 	type Tab = 'everyone' | 'following';
 	const TABS: { id: Tab; label: string }[] = [
@@ -37,6 +40,7 @@
 	// Load once we know who's logged in (the feed is for signed-in users), and on tab change.
 	$effect(() => {
 		if (!auth.user) return;
+		void attempt; // reload on "Try again"
 		const current = tab;
 		try {
 			localStorage.setItem(TAB_KEY, current);
@@ -70,7 +74,7 @@
 			<a href={resolve('/login')}>Log in</a> to see routes shared by the community.
 		</p>
 	{:else if failed}
-		<p class="empty">Couldn't load the feed. Check your connection and try again.</p>
+		<LoadError message="Couldn't load the feed." onretry={() => attempt++} />
 	{:else if routes && routes.length === 0}
 		<p class="empty">
 			{#if tab === 'following'}

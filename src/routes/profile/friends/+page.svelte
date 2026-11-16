@@ -5,6 +5,7 @@
 	import { resolve } from '$app/paths';
 	import { Bike, Search } from '@lucide/svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
+	import LoadError from '#lib/components/LoadError.svelte';
 	import PillTabs from '#lib/components/PillTabs.svelte';
 	import {
 		follow,
@@ -34,6 +35,8 @@
 	let followers = $state<Person[] | null>(null);
 	let following = $state<Person[] | null>(null);
 	let failed = $state(false);
+	/** bumped by "Try again" to load again */
+	let attempt = $state(0);
 	/** ids with a follow/unfollow request in flight */
 	let pending = $state(new Set<string>());
 
@@ -55,6 +58,8 @@
 
 	$effect(() => {
 		if (!auth.user) return;
+		void attempt; // reload on "Try again"
+		failed = false;
 		Promise.all([listFollowers(), listFollowing()])
 			.then(([a, b]) => {
 				followers = a;
@@ -122,7 +127,7 @@
 
 	<div class="list">
 		{#if failed}
-			<p class="empty">Couldn't load your friends. Try again.</p>
+			<LoadError message="Couldn't load your friends." onretry={() => attempt++} />
 		{:else if shown && shown.length === 0}
 			<p class="empty">{query.trim() ? `No one called “${query.trim()}”.` : EMPTY[tab]}</p>
 		{:else if shown}

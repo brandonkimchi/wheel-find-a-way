@@ -5,6 +5,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, Search } from '@lucide/svelte';
+	import LoadError from '#lib/components/LoadError.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import PillTabs from '#lib/components/PillTabs.svelte';
 	import RouteCard from '#lib/components/RouteCard.svelte';
@@ -31,6 +32,8 @@
 	let query = $state('');
 	let routes = $state<SavedRoute[] | null>(null);
 	let failed = $state(false);
+	/** bumped by "Try again" to load again */
+	let attempt = $state(0);
 
 	/** Community routes starting closest to you come first. */
 	async function nearestFirst(list: Promise<SavedRoute[]>) {
@@ -43,6 +46,7 @@
 
 	$effect(() => {
 		if (!auth.user) return;
+		void attempt; // reload on "Try again"
 		const current = tab;
 		routes = null;
 		failed = false;
@@ -95,7 +99,7 @@
 		<div class="tabs"><PillTabs tabs={TABS} bind:value={tab} /></div>
 
 		{#if failed}
-			<p class="empty">Couldn't load routes. Try again.</p>
+			<LoadError message="Couldn't load routes." onretry={() => attempt++} />
 		{:else if routes === null}
 			<p class="empty">Loading…</p>
 		{:else if shown.length === 0}
