@@ -43,6 +43,9 @@ button {
 	 */
 	position: fixed;
 	inset: 0;
+	/* home-screen apps on iOS can report a viewport shorter than the screen; app.html
+	   measures the shortfall and this stretches the app down to the real bottom edge */
+	bottom: calc(-1 * var(--viewport-shortfall, 0px));
 	overflow: hidden;
 	background: var(--bg);
 	/* header / screen / tab bar */

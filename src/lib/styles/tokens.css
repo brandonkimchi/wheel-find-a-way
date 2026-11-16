@@ -54,5 +54,7 @@
 
 	/* Safe areas (notch / home bar) */
 	--safe-top: env(safe-area-inset-top, 0px);
-	--safe-bottom: env(safe-area-inset-bottom, 0px);
+	/* capped at the usual home-indicator gap: iOS home-screen apps can report more,
+	   which left a big white band under the tab bar */
+	--safe-bottom: min(env(safe-area-inset-bottom, 0px), 34px);
 }
