@@ -50,14 +50,12 @@ function me() {
 	return auth.user.id;
 }
 
-/** Routes people shared to the community, newest first. */
-export async function listFeed(): Promise<SavedRoute[]> {
-	const { data, error } = await db()
-		.from('routes')
-		.select(COLUMNS)
-		.eq('is_public', true)
-		.order('created_at', { ascending: false })
-		.limit(50);
+/** Routes people shared to the community, newest first; only from `authors` if given. */
+export async function listFeed(authors?: string[]): Promise<SavedRoute[]> {
+	if (authors && authors.length === 0) return [];
+	let query = db().from('routes').select(COLUMNS).eq('is_public', true);
+	if (authors) query = query.in('user_id', authors);
+	const { data, error } = await query.order('created_at', { ascending: false }).limit(50);
 	if (error) throw error;
 	return data as SavedRoute[];
 }

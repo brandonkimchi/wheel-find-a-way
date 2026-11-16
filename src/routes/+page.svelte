@@ -1,7 +1,9 @@
 <script lang="ts">
-	// 1. Home Feed — routes people shared to the community
+	// 1. Home Feed — routes people shared to the community, from everyone or just people you follow
 	import { resolve } from '$app/paths';
 	import FeedCard from '#lib/components/FeedCard.svelte';
+	import PillTabs from '#lib/components/PillTabs.svelte';
+	import { listFollowing } from '#lib/services/follows.ts';
 	import { bookmarkIds, listFeed, setBookmark, type SavedRoute } from '#lib/services/routes.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
@@ -11,11 +13,42 @@
 	let saved = $state(new Set<string>());
 	let failed = $state(false);
 
-	// Load once we know who's logged in (the feed is for signed-in users).
+	type Tab = 'everyone' | 'following';
+	const TABS: { id: Tab; label: string }[] = [
+		{ id: 'everyone', label: 'Everyone' },
+		{ id: 'following', label: 'Following' }
+	];
+	const TAB_KEY = 'wfaw.feedTab';
+	let tab = $state<Tab>(savedTab());
+
+	/** the tab picked last time on this device */
+	function savedTab(): Tab {
+		try {
+			return localStorage.getItem(TAB_KEY) === 'following' ? 'following' : 'everyone';
+		} catch {
+			return 'everyone';
+		}
+	}
+
+	async function load(current: Tab) {
+		const authors = current === 'following' ? (await listFollowing()).map((p) => p.id) : undefined;
+		return listFeed(authors);
+	}
+
+	// Load once we know who's logged in (the feed is for signed-in users), and on tab change.
 	$effect(() => {
 		if (!auth.user) return;
-		Promise.all([listFeed(), bookmarkIds()])
+		const current = tab;
+		try {
+			localStorage.setItem(TAB_KEY, current);
+		} catch {
+			// not remembered, but the tab still works
+		}
+		routes = null;
+		failed = false;
+		Promise.all([load(current), bookmarkIds()])
 			.then(([r, ids]) => {
+				if (tab !== current) return; // switched tabs while loading
 				routes = r;
 				saved = ids;
 			})
@@ -38,6 +71,10 @@
 	}
 </script>
 
+{#if auth.user}
+	<PillTabs tabs={TABS} bind:value={tab} />
+{/if}
+
 <div class="feed">
 	{#if !supabase}
 		<p class="empty">Accounts aren't set up yet.</p>
@@ -49,7 +86,12 @@
 		<p class="empty">Couldn't load the feed. Check your connection and try again.</p>
 	{:else if routes && routes.length === 0}
 		<p class="empty">
-			No shared routes yet. Record a ride or plan a route, then tap “Share to community”.
+			{#if tab === 'following'}
+				No shared routes from people you follow yet.
+				<a href={resolve('/profile/friends')}>Find people to follow</a>
+			{:else}
+				No shared routes yet. Record a ride or plan a route, then tap “Share to community”.
+			{/if}
 		</p>
 	{:else if routes}
 		{#each routes as route (route.id)}
