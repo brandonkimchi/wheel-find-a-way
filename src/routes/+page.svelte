@@ -4,13 +4,12 @@
 	import FeedCard from '#lib/components/FeedCard.svelte';
 	import PillTabs from '#lib/components/PillTabs.svelte';
 	import { listFollowing } from '#lib/services/follows.ts';
-	import { bookmarkIds, listFeed, setBookmark, type SavedRoute } from '#lib/services/routes.ts';
+	import { listFeed, type SavedRoute } from '#lib/services/routes.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { toast } from '#lib/stores/toast.svelte.ts';
+	import { bookmarks } from '#lib/stores/bookmarks.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
 
 	let routes = $state<SavedRoute[] | null>(null);
-	let saved = $state(new Set<string>());
 	let failed = $state(false);
 
 	type Tab = 'everyone' | 'following';
@@ -46,29 +45,17 @@
 		}
 		routes = null;
 		failed = false;
-		Promise.all([load(current), bookmarkIds()])
-			.then(([r, ids]) => {
+		bookmarks.load();
+		load(current)
+			.then((r) => {
 				if (tab !== current) return; // switched tabs while loading
 				routes = r;
-				saved = ids;
 			})
 			.catch((e) => {
 				console.error('Feed failed to load:', e);
 				failed = true;
 			});
 	});
-
-	async function toggle(id: string) {
-		const on = !saved.has(id);
-		try {
-			await setBookmark(id, on);
-			saved = new Set(on ? [...saved, id] : [...saved].filter((x) => x !== id));
-			toast.show(on ? 'Saved to your routes' : 'Removed from saved');
-		} catch (e) {
-			console.error('Bookmark failed:', e);
-			toast.show('Could not update bookmark');
-		}
-	}
 </script>
 
 {#if auth.user}
@@ -95,11 +82,7 @@
 		</p>
 	{:else if routes}
 		{#each routes as route (route.id)}
-			<FeedCard
-				{route}
-				bookmarked={route.user_id === auth.user?.id ? null : saved.has(route.id)}
-				onbookmark={() => toggle(route.id)}
-			/>
+			<FeedCard {route} />
 		{/each}
 	{/if}
 </div>

@@ -4,17 +4,12 @@
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import { thumbPath, type SavedRoute } from '#lib/services/routes.ts';
 	import { shareRoute } from '#lib/services/share.ts';
+	import { bookmarks } from '#lib/stores/bookmarks.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import RouteThumb from './RouteThumb.svelte';
 
-	interface Props {
-		route: SavedRoute;
-		/** null hides the bookmark button (your own route) */
-		bookmarked: boolean | null;
-		onbookmark: () => void;
-	}
-
-	let { route, bookmarked, onbookmark }: Props = $props();
+	let { route }: { route: SavedRoute } = $props();
+	const saved = $derived(bookmarks.has(route.id));
 	const href = $derived(resolve('/map/routes/[id]', { id: route.id }));
 </script>
 
@@ -42,18 +37,16 @@
 			{route.comment_count ?? 0}
 		</a>
 		<span class="spacer"></span>
-		{#if bookmarked !== null}
-			<button
-				class="round"
-				class:on={bookmarked}
-				type="button"
-				aria-label={bookmarked ? 'Remove bookmark' : 'Bookmark route'}
-				aria-pressed={bookmarked}
-				onclick={onbookmark}
-			>
-				<Bookmark size={20} fill={bookmarked ? 'currentColor' : 'none'} />
-			</button>
-		{/if}
+		<button
+			class="round"
+			class:on={saved}
+			type="button"
+			aria-label={saved ? 'Remove from saved' : 'Save route'}
+			aria-pressed={saved}
+			onclick={() => bookmarks.toggle(route.id)}
+		>
+			<Bookmark size={20} fill={saved ? 'currentColor' : 'none'} />
+		</button>
 		<button class="round" type="button" aria-label="Share route" onclick={() => shareRoute(route)}>
 			<Share size={20} />
 		</button>

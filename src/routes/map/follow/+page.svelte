@@ -1,281 +1,172 @@
 <script lang="ts">
-	// 2B. Map View (Follow Route) — find a route (nearby, saved, recent or by name),
-	// see the options on the map, then start riding it with turn-by-turn.
+	// 2B. Map View (Follow Route) — pick a route to ride from the community,
+	// your recorded rides, or the routes you saved. Tapping one opens it
+	// (route details → "Open route in map" → Start).
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { onDestroy } from 'svelte';
-	import { Bike, Bookmark, MapPin, Route as RouteIcon } from '@lucide/svelte';
-	import Button from '#lib/components/Button.svelte';
-	import Chip from '#lib/components/Chip.svelte';
+	import { ChevronLeft, Search } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
-	import RecentItem from '#lib/components/RecentItem.svelte';
-	import SearchBar from '#lib/components/SearchBar.svelte';
-	import { distance, formatDistance, formatDuration } from '#lib/geo.ts';
-	import {
-		listBookmarked,
-		listNearby,
-		listRecent,
-		searchRoutes,
-		toMapRoute,
-		type SavedRoute
-	} from '#lib/services/routes.ts';
+	import PillTabs from '#lib/components/PillTabs.svelte';
+	import RouteCard from '#lib/components/RouteCard.svelte';
+	import { distance } from '#lib/geo.ts';
+	import { listBookmarked, listFeed, listMine, type SavedRoute } from '#lib/services/routes.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { bookmarks } from '#lib/stores/bookmarks.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
-	import { mapView } from '#lib/stores/mapView.svelte.ts';
-	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
 
-	/** 'browse' = search + chips + recent; 'pick' = routes on the map + Start */
-	let step = $state<'browse' | 'pick'>('browse');
+	type Tab = 'community' | 'recorded' | 'saved';
+	const TABS: { id: Tab; label: string }[] = [
+		{ id: 'community', label: 'Community' },
+		{ id: 'recorded', label: 'Recorded' },
+		{ id: 'saved', label: 'Saved' }
+	];
+	const EMPTY: Record<Tab, string> = {
+		community: 'No routes shared yet. Share one of yours from its page to start the list.',
+		recorded: 'Rides you record with Ride & Record show up here.',
+		saved: 'Tap the save button on any route to keep it here.'
+	};
+
+	let tab = $state<Tab>('community');
 	let query = $state('');
-	let recent = $state<SavedRoute[] | null>(null);
+	let routes = $state<SavedRoute[] | null>(null);
+	let failed = $state(false);
 
-	/** the routes on offer in the pick step, and what they are */
-	let routes = $state<SavedRoute[]>([]);
-	let title = $state('');
-	let loading = $state(false);
-
-	const selected = $derived(routes[mapView.alternativeIndex] ?? null);
-	const here = $derived(location.best);
+	/** Community routes starting closest to you come first. */
+	async function nearestFirst(list: Promise<SavedRoute[]>) {
+		const here = location.best;
+		return (await list)
+			.map((r) => ({ r, d: r.coordinates.length ? distance(here, r.coordinates[0]) : Infinity }))
+			.sort((a, b) => a.d - b.d)
+			.map(({ r }) => r);
+	}
 
 	$effect(() => {
 		if (!auth.user) return;
-		listRecent()
-			.then((r) => (recent = r))
-			.catch((e) => console.error('Recent routes failed to load:', e));
+		const current = tab;
+		routes = null;
+		failed = false;
+		bookmarks.load();
+		const load =
+			current === 'community'
+				? nearestFirst(listFeed())
+				: current === 'recorded'
+					? listMine('recorded')
+					: listBookmarked();
+		load
+			.then((r) => {
+				if (tab === current) routes = r;
+			})
+			.catch((e) => {
+				console.error('Routes failed to load:', e);
+				failed = true;
+			});
 	});
 
-	/** Show a list of routes on the map, with one selected. */
-	async function show(label: string, load: () => Promise<SavedRoute[]>, selectId?: string) {
-		if (!supabase) return toast.show('Accounts are not set up yet');
-		if (!auth.user) {
-			toast.show('Log in to find routes');
-			return goto(resolve('/login'));
+	const shown = $derived.by(() => {
+		let list = routes ?? [];
+		// unsaving a route on the Saved tab takes it off the list straight away
+		if (tab === 'saved') list = list.filter((r) => bookmarks.has(r.id));
+		const q = query.trim().toLowerCase();
+		if (q) {
+			list = list.filter((r) => `${r.name} ${r.author?.username ?? ''}`.toLowerCase().includes(q));
 		}
-		title = label;
-		step = 'pick';
-		loading = true;
-		routes = [];
-		mapView.clear();
-		try {
-			routes = await load();
-			if (routes.length) {
-				mapView.setAlternatives(routes.map(toMapRoute));
-				const i = selectId ? routes.findIndex((r) => r.id === selectId) : 0;
-				if (i > 0) mapView.chooseAlternative(i);
-			}
-		} catch (e) {
-			console.error('Routes failed to load:', e);
-			toast.show('Could not load routes');
-		} finally {
-			loading = false;
-		}
-	}
-
-	const showNearby = () => show('Nearby routes', () => listNearby(here));
-	const showSaved = () => show('Saved routes', listBookmarked);
-
-	function onSearch(text: string) {
-		if (text.trim()) show(`Routes matching “${text.trim()}”`, () => searchRoutes(text));
-		else showNearby();
-	}
-
-	function back() {
-		if (step === 'pick') {
-			step = 'browse';
-			mapView.clear();
-		} else goto(resolve('/map'));
-	}
-
-	/** Ride it: hand the route to Navigate and go straight into turn-by-turn. */
-	function start() {
-		if (!selected) return;
-		// the path is resolved; the rule just can't see through the added query
-		// eslint-disable-next-line svelte/no-navigation-without-resolve
-		goto(`${resolve('/map/navigate')}?route=${selected.id}&start=1`);
-	}
-
-	/** how far the route's start is from you */
-	const toStart = (r: SavedRoute) => formatDistance(distance(here, r.coordinates[0]));
-
-	onDestroy(() => mapView.clear());
+		return list;
+	});
 </script>
 
 <Panel>
-	{#if step === 'browse'}
-		<SearchBar placeholder="Search Routes" bind:value={query} onback={back} onsubmit={onSearch} />
+	<div class="search-row">
+		<button type="button" class="icon" aria-label="Back" onclick={() => goto(resolve('/map'))}>
+			<ChevronLeft size={28} strokeWidth={2.4} />
+		</button>
+		<label class="search">
+			<Search size={18} />
+			<span class="visually-hidden">Search routes</span>
+			<input type="search" placeholder="Search routes" autocomplete="off" bind:value={query} />
+		</label>
+	</div>
 
-		<div class="chips">
-			<Chip label="Nearby" icon={MapPin} onclick={showNearby} />
-			<Chip label="Saved" icon={Bookmark} onclick={showSaved} />
-		</div>
-
-		<h3>Recent</h3>
-		<ul class="list">
-			{#if !auth.user}
-				<li class="empty">Log in to see your routes.</li>
-			{:else if recent === null}
-				<li class="empty">Loading…</li>
-			{:else}
-				{#each recent as r (r.id)}
-					<RecentItem
-						title={r.name}
-						minutes={Math.round(r.duration_s / 60)}
-						km={Math.round(r.distance_m / 100) / 10}
-						onclick={() => show('Your recent routes', () => Promise.resolve(recent!), r.id)}
-					/>
-				{:else}
-					<li class="empty">Routes you record or plan will show up here.</li>
-				{/each}
-			{/if}
-		</ul>
+	{#if !supabase}
+		<p class="empty">Accounts aren't set up yet.</p>
+	{:else if auth.ready && !auth.user}
+		<p class="empty"><a href={resolve('/login')}>Log in</a> to find routes to follow.</p>
 	{:else}
-		<SearchBar placeholder="Search Routes" bind:value={query} onback={back} onsubmit={onSearch} />
+		<div class="tabs"><PillTabs tabs={TABS} bind:value={tab} /></div>
 
-		<h3>{title}</h3>
-		{#if loading}
-			<p class="empty">Looking for routes…</p>
-		{:else if routes.length === 0}
-			<p class="empty">
-				{title === 'Nearby routes'
-					? 'No shared routes start near you yet.'
-					: title === 'Saved routes'
-						? 'Bookmark routes in the Home Feed to find them here.'
-						: 'No routes found.'}
-			</p>
+		{#if failed}
+			<p class="empty">Couldn't load routes. Try again.</p>
+		{:else if routes === null}
+			<p class="empty">Loading…</p>
+		{:else if shown.length === 0}
+			<p class="empty">{query.trim() ? `No routes match “${query.trim()}”.` : EMPTY[tab]}</p>
 		{:else}
-			<div class="routes" role="radiogroup" aria-label={title}>
-				{#each routes as r, i (r.id)}
-					<button
-						type="button"
-						role="radio"
-						aria-checked={i === mapView.alternativeIndex}
-						class="route"
-						class:selected={i === mapView.alternativeIndex}
-						onclick={() => mapView.chooseAlternative(i)}
-					>
-						<span class="num">{i + 1}</span>
-						<span class="text">
-							<span class="name">{r.name}</span>
-							<span class="meta">
-								<span><Bike size={14} /> {formatDuration(r.duration_s)}</span>
-								<span><RouteIcon size={14} /> {formatDistance(r.distance_m)}</span>
-								<span><MapPin size={14} /> {toStart(r)} away</span>
-							</span>
-							{#if r.author && r.user_id !== auth.user?.id}
-								<span class="by">by {r.author.username}</span>
-							{/if}
-						</span>
-					</button>
+			<div class="list">
+				{#each shown as route (route.id)}
+					<RouteCard {route} />
 				{/each}
-			</div>
-
-			<div class="start">
-				<Button disabled={!selected} onclick={start}>Start</Button>
 			</div>
 		{/if}
 	{/if}
 </Panel>
 
 <style>
-	.chips {
-		display: flex;
-		gap: var(--sp-2);
-		margin: var(--sp-3) 0;
-		overflow-x: auto;
-	}
-	h3 {
-		margin: var(--sp-3) 0 0;
-		padding-bottom: var(--sp-2);
-		border-bottom: 1.5px solid var(--border-strong);
-		font-size: var(--fs-md);
-	}
-	.list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-	.empty {
-		padding: var(--sp-3) 0;
-		margin: 0;
-		color: var(--text-muted);
-	}
-	.routes {
-		display: flex;
-		flex-direction: column;
-		gap: var(--sp-2);
-		margin-top: var(--sp-3);
-	}
-	.route {
-		min-height: var(--tap);
+	.search-row {
 		display: flex;
 		align-items: center;
-		gap: var(--sp-3);
-		padding: var(--sp-2) var(--sp-3);
-		border: 1.5px solid var(--border-strong);
-		border-radius: var(--radius-sm);
-		background: var(--surface);
-		text-align: left;
-		cursor: pointer;
+		gap: var(--sp-1);
 	}
-	/* selected = the hatched row in the sketch */
-	.route.selected {
-		background: repeating-linear-gradient(-55deg, var(--accent-soft) 0 6px, #cddffd 6px 9px);
-		border-color: var(--accent);
-	}
-	.num {
+	.icon {
 		flex: none;
-		width: 28px;
-		height: 28px;
+		width: 40px;
+		height: 44px;
 		display: grid;
 		place-items: center;
-		border: 2px solid var(--border-strong);
-		border-radius: 50%;
-		background: var(--surface);
-		font-weight: 700;
-		font-size: var(--fs-sm);
+		padding: 0;
+		border: none;
+		background: none;
+		cursor: pointer;
 	}
-	.route.selected .num {
-		border-color: var(--accent);
-		background: var(--accent);
-		color: var(--accent-ink);
-	}
-	.text {
+	.search {
 		flex: 1;
 		min-width: 0;
 		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-	.name {
-		font-weight: 700;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.meta {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--sp-1) var(--sp-3);
-		color: var(--text-muted);
-		font-size: var(--fs-xs);
-	}
-	.meta span {
-		display: inline-flex;
 		align-items: center;
-		gap: 3px;
-	}
-	.by {
-		color: var(--text-muted);
-		font-size: var(--fs-xs);
-	}
-	.start {
-		display: flex;
-		justify-content: center;
-		margin-top: var(--sp-4);
-	}
-	.start :global(.btn) {
-		min-width: 140px;
+		gap: var(--sp-2);
+		min-height: 44px;
+		padding: 0 var(--sp-3);
+		border: 1.5px solid var(--border-strong);
 		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text-muted);
+	}
+	.search input {
+		flex: 1;
+		min-width: 0;
+		border: none;
+		background: none;
+		font: inherit;
+		color: var(--text);
+		outline: none;
+	}
+	/* the tab row and cards run edge to edge, past the panel's side padding */
+	.tabs {
+		margin: var(--sp-2) calc(-1 * var(--sp-4)) 0;
+	}
+	.tabs :global(.tabs) {
+		border-bottom: 1.5px solid var(--border-strong);
+	}
+	.list {
+		margin: 0 calc(-1 * var(--sp-4));
+	}
+	.empty {
+		margin: var(--sp-5) auto;
+		max-width: 280px;
+		text-align: center;
+		color: var(--text-muted);
+	}
+	.empty a {
+		color: var(--accent);
+		font-weight: 600;
 	}
 </style>
