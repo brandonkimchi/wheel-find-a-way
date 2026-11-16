@@ -3,9 +3,23 @@ import type { LngLat } from '#lib/types.ts';
 
 export type LocationMode = 'gps' | 'mock';
 
+/**
+ * What the GPS is doing, for the on-map hint:
+ *  - searching: waiting for the first fix
+ *  - ok: we have a position
+ *  - denied: the user (or browser settings) blocked location access
+ *  - unavailable: no GPS signal / location services off
+ *  - insecure: the page isn't HTTPS (e.g. opened by LAN IP), so browsers block GPS
+ *  - unsupported: no geolocation in this browser
+ */
+export type LocationStatus =
+	'searching' | 'ok' | 'denied' | 'unavailable' | 'insecure' | 'unsupported';
+
 // GPS anti-drift tuning ─────────────────────────────────────────────────────
-/** Reject fixes less precise than this (metres) once we already have a position. */
+/** Fixes at least this precise (metres) count as good GPS. */
 const MAX_ACCURACY_M = 50;
+/** After this long without an accepted fix (ms), take a rough one rather than stay stuck. */
+const STALE_MS = 15_000;
 /** Minimum move (metres) to count as real; smaller changes are treated as jitter. */
 const MIN_MOVE_M = 3;
 /** Position smoothing 0–1: fraction of the way to ease toward each new fix. */
@@ -24,6 +38,21 @@ class Location {
 	heading = $state(0); // degrees, 0 = north
 	speed = $state(0); // m/s
 	error = $state<string | null>(null);
+	status = $state<LocationStatus>('searching');
+	/** metres; how precise `position` is (lower is better) */
+	accuracy = $state(Infinity);
+	/** when the last fix was accepted (ms) */
+	#fixAt = 0;
+
+	/** GPS can't work right now (not just slow): use a demo ride instead. */
+	get blocked() {
+		return (
+			this.status === 'denied' ||
+			this.status === 'insecure' ||
+			this.status === 'unsupported' ||
+			this.status === 'unavailable'
+		);
+	}
 	/** Mock replay speed-up, e.g. 4 = four times real speed. */
 	playbackRate = $state(4);
 
@@ -31,11 +60,24 @@ class Location {
 	#timer: ReturnType<typeof setInterval> | null = null;
 
 	startGps() {
+		const wasMock = this.mode === 'mock';
 		this.stop();
 		this.mode = 'gps';
 		if (!('geolocation' in navigator)) {
 			this.error = 'This browser has no GPS access';
+			this.status = 'unsupported';
 			return;
+		}
+		// Phones block GPS on plain http:// pages (e.g. the dev server opened by IP address).
+		if (!window.isSecureContext) {
+			this.error = 'Location needs a secure (https://) page';
+			this.status = 'insecure';
+			return;
+		}
+		if (wasMock || this.status !== 'ok') {
+			// coming off a demo ride: its position isn't real, so the first real fix replaces it
+			this.status = 'searching';
+			this.accuracy = Infinity;
 		}
 		this.#watchId = navigator.geolocation.watchPosition(
 			(p) => {
@@ -44,25 +86,36 @@ class Location {
 				const speed = p.coords.speed ?? 0;
 				const accuracy = p.coords.accuracy ?? 999;
 
-				// 1. Accuracy gate: once we have a fix, drop wildly imprecise ones
-				//    (they're the main source of "teleporting" drift).
-				if (prev && accuracy > MAX_ACCURACY_M) {
-					this.error = null;
-					return;
-				}
+				const now = Date.now();
+				this.error = null;
+				this.status = 'ok';
+
+				// 1. Accuracy gate. Phones often start with a rough fix (Wi-Fi/cell,
+				//    hundreds of metres off) and sharpen over the next few seconds, so:
+				//    - a fix more precise than what we have is always taken, and snapped
+				//      to, so we don't stay stuck on that first rough guess;
+				//    - an imprecise fix is dropped while ours is good and recent (that's
+				//      what causes "teleporting"), but taken once ours goes stale.
+				const better = accuracy < this.accuracy;
+				const stale = now - this.#fixAt > STALE_MS;
+				if (prev && accuracy > MAX_ACCURACY_M && !better && !stale) return;
+				const snap = !prev || this.accuracy > MAX_ACCURACY_M || stale;
 
 				// 2. Dead-zone: if we've barely moved relative to the fix's own
 				//    accuracy, treat it as stationary jitter and don't move.
 				const moved = prev ? distance(prev, raw) : Infinity;
 				const deadzone = Math.max(MIN_MOVE_M, accuracy * 0.5);
-				if (prev && moved < deadzone && speed < 0.5) {
+				if (prev && !snap && moved < deadzone && speed < 0.5) {
 					this.speed = 0;
-					this.error = null;
+					this.#fixAt = now;
 					return;
 				}
 
-				// 3. Smooth: ease toward the new fix instead of snapping to it.
-				const next: LngLat = prev ? lerp(prev, raw, SMOOTHING) : raw;
+				// 3. Smooth: ease toward the new fix instead of snapping to it, once
+				//    we're already on good GPS.
+				const next: LngLat = prev && !snap ? lerp(prev, raw, SMOOTHING) : raw;
+				this.accuracy = accuracy;
+				this.#fixAt = now;
 
 				// Heading: trust the device heading when moving; else derive a
 				// bearing, but only on a real move so noise doesn't spin us.
@@ -74,9 +127,13 @@ class Location {
 
 				this.position = next;
 				this.speed = speed;
-				this.error = null;
 			},
-			(e) => (this.error = e.message),
+			(e) => {
+				// A timeout just means "no fix yet": watchPosition keeps trying.
+				if (e.code === e.TIMEOUT) return;
+				this.error = e.message;
+				this.status = e.code === e.PERMISSION_DENIED ? 'denied' : 'unavailable';
+			},
 			{ enableHighAccuracy: true, maximumAge: 1000, timeout: 10_000 }
 		);
 	}
@@ -85,6 +142,8 @@ class Location {
 	startMock(line: LngLat[], speedMs = 4.2) {
 		this.stop();
 		this.mode = 'mock';
+		this.status = 'ok';
+		this.accuracy = Infinity;
 		if (line.length < 2) return;
 
 		const cum = cumulative(line);
