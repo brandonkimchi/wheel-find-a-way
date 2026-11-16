@@ -3,7 +3,9 @@
 	// route, and see nearby LTA bike-parking you can re-route to.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { onDestroy, untrack } from 'svelte';
+	import { page } from '$app/state';
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import { getRoute, toMapRoute } from '#lib/services/routes.ts';
 	import { Bike, Flame, ParkingSquare, Play, X, ChevronLeft, Square } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
@@ -177,6 +179,25 @@
 		query = '';
 		mapView.clear();
 	}
+
+	// "Open route in map" from a saved route: /map/navigate?route=<id>
+	onMount(async () => {
+		const id = page.url.searchParams.get('route');
+		if (!id) return;
+		planning = true;
+		try {
+			const saved = toMapRoute(await getRoute(id));
+			destination = saved.to;
+			mapView.setRoute(saved, true);
+			mapView.parking = await fetchBikeParking(saved.to.coord).catch(() => []);
+			mapView.selectedParking = null;
+		} catch (e) {
+			console.error('Saved route failed to load:', e);
+			toast.show('Could not open that route');
+		} finally {
+			planning = false;
+		}
+	});
 
 	// Leaving the Navigate screen clears the map overlays it added.
 	onDestroy(() => {

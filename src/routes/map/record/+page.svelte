@@ -8,6 +8,8 @@
 	import { distance } from '#lib/geo.ts';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import { mockRoute } from '#lib/mocks/mockRoute.ts';
+	import { createRoute } from '#lib/services/routes.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
@@ -28,14 +30,40 @@
 		// GPS is managed by the shared map layout — no need to restart it here.
 	}
 
-	function stop() {
+	async function stop() {
 		recording = false;
 		clearInterval(timer);
 		// If we fell back to mock mode, hand control back to real GPS so the
 		// persistent map keeps tracking. If GPS was already running, leave it.
 		if (location.mode === 'mock') location.startGps();
-		toast.show(`Ride saved · ${(metres / 1000).toFixed(1)} km in ${clock(elapsed)}`, 3000);
+		const ride = { coordinates: trail, metres, seconds: elapsed };
 		trail = [];
+		await saveRide(ride);
+	}
+
+	/** Save the ride to "Recorded" and open it, so it can be shared. */
+	async function saveRide(ride: { coordinates: LngLat[]; metres: number; seconds: number }) {
+		if (ride.coordinates.length < 2 || ride.metres < 30) {
+			return toast.show('Ride too short to save');
+		}
+		if (!auth.user) return toast.show('Log in to save your rides', 3000);
+		try {
+			const started = new Date(Date.now() - ride.seconds * 1000);
+			const id = await createRoute({
+				kind: 'recorded',
+				name: `Ride · ${started.toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`,
+				waypoints: [],
+				coordinates: $state.snapshot(ride.coordinates),
+				steps: [],
+				distance_m: Math.round(ride.metres),
+				duration_s: ride.seconds
+			});
+			toast.show(`Ride saved · ${(ride.metres / 1000).toFixed(1)} km in ${clock(ride.seconds)}`);
+			await goto(resolve('/map/routes/[id]', { id }));
+		} catch (e) {
+			console.error('Saving ride failed:', e);
+			toast.show('Could not save your ride');
+		}
 	}
 
 	// No GPS (e.g. on a laptop, or permission denied)? Fall back to a demo ride so the screen still works.

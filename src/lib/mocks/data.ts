@@ -4,59 +4,6 @@
  */
 import type { LngLat } from '#lib/types.ts';
 
-export interface FeedPost {
-	id: string;
-	author: string;
-	from: string;
-	to: string;
-	km: number;
-	minutes: number;
-	rating: number;
-	ratingCount: number;
-	comments: number;
-	/** route drawn in the thumbnail, SVG path in a 100 × 50 box */
-	path: string;
-}
-
-export const FEED: FeedPost[] = [
-	{
-		id: 'p1',
-		author: 'John T.',
-		from: 'East Coast Park',
-		to: 'Marina Bay',
-		km: 19,
-		minutes: 45,
-		rating: 4.6,
-		ratingCount: 124,
-		comments: 48,
-		path: 'M18 34 C18 42 24 44 30 40 S36 30 44 32 S52 36 58 30 S66 24 72 26 S80 18 84 14'
-	},
-	{
-		id: 'p2',
-		author: 'Alan A.',
-		from: 'Tuas West Road MRT',
-		to: 'First Lamp Post',
-		km: 4,
-		minutes: 16,
-		rating: 4.2,
-		ratingCount: 37,
-		comments: 12,
-		path: 'M22 40 C30 40 34 34 40 34 S50 36 54 30 S60 22 66 22 S74 18 78 12'
-	},
-	{
-		id: 'p3',
-		author: 'Mei L.',
-		from: 'Bedok Reservoir',
-		to: 'Tampines Eco Green',
-		km: 7,
-		minutes: 24,
-		rating: 4.8,
-		ratingCount: 89,
-		comments: 21,
-		path: 'M16 16 C26 12 30 22 38 24 S48 18 56 24 S62 38 70 38 S80 34 86 36'
-	}
-];
-
 export interface RecentPlace {
 	name: string;
 	/** [lng, lat] — lets the Navigate screen plan a real route to this place */

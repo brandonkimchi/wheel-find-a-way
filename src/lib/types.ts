@@ -29,7 +29,7 @@ export interface Route {
 	duration: number;
 	steps: RouteStep[];
 	/** where the route came from — shown in the UI so you know if you're on mock data */
-	source: 'mock' | 'openrouteservice' | 'onemap';
+	source: 'mock' | 'openrouteservice' | 'onemap' | 'saved';
 }
 
 /** A bike-parking location near a point, from the LTA DataMall Bicycle Parking dataset. */
