@@ -52,6 +52,12 @@
 		selectedParking?: number | null;
 		/** called when the user taps a parking marker */
 		onParkingSelect?: (index: number) => void;
+		/** other routes on offer, drawn greyed out with numbered pins */
+		alternatives?: Route[];
+		/** index in `alternatives` of the selected route */
+		alternativeIndex?: number;
+		/** called when the user taps an offered route or its pin */
+		onAlternativeSelect?: (index: number) => void;
 		/** SVG content drawn on the map (rider-centred coordinates, legacy) */
 		overlay?: Snippet;
 	}
@@ -63,6 +69,9 @@
 		parking = [],
 		selectedParking = null,
 		onParkingSelect,
+		alternatives = [],
+		alternativeIndex = 0,
+		onAlternativeSelect,
 		overlay
 	}: Props = $props();
 	let reportOpen = $state(false);
@@ -85,6 +94,7 @@
 	let lastNavCameraToken = 0;
 
 	const ROUTE_SOURCE = 'active-route';
+	const ALT_SOURCE = 'alt-routes';
 
 	// Flip to true to show a live on-map readout of heading / speed / applied rotation
 	const DEBUG = false;
@@ -148,6 +158,30 @@
 				type: 'geojson',
 				data: { type: 'FeatureCollection', features: [] }
 			});
+			// Routes on offer (Route Selection), under the selected route.
+			map.addSource(ALT_SOURCE, {
+				type: 'geojson',
+				data: { type: 'FeatureCollection', features: [] }
+			});
+			map.addLayer({
+				id: 'route-alt',
+				type: 'line',
+				source: ALT_SOURCE,
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: { 'line-color': '#4b5752', 'line-width': 5, 'line-opacity': 0.75 }
+			});
+			// Tapping a greyed route selects it. The wider invisible layer makes it easy to hit.
+			map.addLayer({
+				id: 'route-alt-hit',
+				type: 'line',
+				source: ALT_SOURCE,
+				paint: { 'line-color': '#000000', 'line-width': 24, 'line-opacity': 0 }
+			});
+			map.on('click', 'route-alt-hit', (e) => {
+				const i = e.features?.[0]?.properties?.index;
+				if (typeof i === 'number') onAlternativeSelect?.(i);
+			});
+
 			// Casing underneath, brand-coloured line on top (reads well over the basemap).
 			map.addLayer({
 				id: 'route-casing',
@@ -359,6 +393,47 @@
 		}
 	});
 
+	// ── Routes on offer: grey lines + numbered pins ──────────────────────
+	let altMarkers: Marker[] = [];
+	$effect(() => {
+		if (!mapReady || !map) return;
+		const src = map.getSource(ALT_SOURCE) as GeoJSONSource | undefined;
+		if (!src) return;
+
+		for (const m of altMarkers) m.remove();
+		altMarkers = [];
+
+		const others = alternatives
+			.map((r, index) => ({ r, index }))
+			.filter(({ r, index }) => index !== alternativeIndex && r.coordinates.length > 1);
+		src.setData({
+			type: 'FeatureCollection',
+			features: others.map(({ r, index }) => ({
+				type: 'Feature',
+				properties: { index },
+				geometry: { type: 'LineString', coordinates: r.coordinates }
+			}))
+		});
+
+		if (alternatives.length < 2) return;
+		alternatives.forEach((r, index) => {
+			if (r.coordinates.length < 2) return;
+			// stagger the pins along each line so they don't stack where routes overlap
+			const at = r.coordinates[Math.floor(r.coordinates.length * (0.3 + 0.2 * index))];
+			const el = document.createElement('button');
+			el.type = 'button';
+			el.className = 'alt-pin';
+			el.classList.toggle('selected', index === alternativeIndex);
+			el.textContent = String(index + 1);
+			el.setAttribute('aria-label', `Route ${index + 1}`);
+			el.addEventListener('click', (e) => {
+				e.stopPropagation();
+				onAlternativeSelect?.(index);
+			});
+			altMarkers.push(new Marker({ element: el }).setLngLat(at).addTo(map!));
+		});
+	});
+
 	// ── Bike-parking markers ──────────────────────────────────────────────
 	$effect(() => {
 		if (!mapReady || !map) return;
@@ -380,6 +455,8 @@
 	onDestroy(() => {
 		for (const m of parkingMarkers) m.remove();
 		parkingMarkers = [];
+		for (const m of altMarkers) m.remove();
+		altMarkers = [];
 		if (coneRaf != null) cancelAnimationFrame(coneRaf);
 		map?.remove();
 		map = null;
@@ -452,6 +529,26 @@
 </div>
 
 <style>
+	/* numbered pin on each offered route (Route Selection) */
+	:global(.alt-pin) {
+		width: 30px;
+		height: 30px;
+		display: grid;
+		place-items: center;
+		padding: 0;
+		border: 2px solid #1c2420;
+		border-radius: 50%;
+		background: #ffffff;
+		color: #1c2420;
+		font: 700 14px/1 var(--font);
+		box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
+		cursor: pointer;
+	}
+	:global(.alt-pin.selected) {
+		border-color: #ffffff;
+		background: #17845a;
+		color: #ffffff;
+	}
 	.map {
 		position: absolute;
 		inset: 0;

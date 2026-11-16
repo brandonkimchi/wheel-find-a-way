@@ -30,6 +30,8 @@ export interface Route {
 	steps: RouteStep[];
 	/** where the route came from — shown in the UI so you know if you're on mock data */
 	source: 'mock' | 'openrouteservice' | 'onemap' | 'saved';
+	/** fraction (0–1) of the distance on roads rather than paths/cycleways, if the provider says */
+	roadShare?: number;
 }
 
 /** A bike-parking location near a point, from the LTA DataMall Bicycle Parking dataset. */

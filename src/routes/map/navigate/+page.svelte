@@ -6,7 +6,18 @@
 	import { page } from '$app/state';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { getRoute, toMapRoute } from '#lib/services/routes.ts';
-	import { Bike, Flame, ParkingSquare, Play, X, ChevronLeft, Square } from '@lucide/svelte';
+	import {
+		Bike,
+		Bookmark,
+		Flame,
+		MapPin,
+		ParkingSquare,
+		Play,
+		X,
+		ChevronLeft,
+		Settings,
+		Square
+	} from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
 	import Chip from '#lib/components/Chip.svelte';
@@ -14,14 +25,16 @@
 	import Button from '#lib/components/Button.svelte';
 	import { RECENT_PLACES } from '#lib/mocks/data.ts';
 	import { DEFAULT_ORIGIN, PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
-	import { fetchRoute } from '#lib/services/routing.ts';
+	import { byFewestRoads, fetchRoute, fetchRouteOptions } from '#lib/services/routing.ts';
+	import { searchPlaces } from '#lib/services/search.ts';
+	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
 	import { fetchBikeParking } from '#lib/services/bikeParking.ts';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import { maneuverIcon } from '#lib/map/maneuverIcon.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
-	import type { Place } from '#lib/types.ts';
+	import type { Place, Route } from '#lib/types.ts';
 
 	/** Flip to true to replay the planned route as fake GPS (test nav from a chair). */
 	const SIMULATE = false;
@@ -30,6 +43,30 @@
 	let planning = $state(false);
 	/** the destination we planned a route to (null = idle, showing search) */
 	let destination = $state<Place | null>(null);
+	/** Route Selection: several routes on offer, waiting for Confirm */
+	let choosing = $state(false);
+	/** the routes as the server returned them, before any "avoid roads" ordering */
+	let offered: Route[] = [];
+	let showSettings = $state(false);
+	/** OneMap place search results for what's typed */
+	let results = $state<Place[]>([]);
+
+	// Search places as you type, after a short pause.
+	$effect(() => {
+		const q = query.trim();
+		if (q.length < 2) {
+			results = [];
+			return;
+		}
+		const t = setTimeout(() => {
+			searchPlaces(q)
+				.then((r) => {
+					if (query.trim() === q) results = r;
+				})
+				.catch((e) => console.error('Place search failed:', e));
+		}, 300);
+		return () => clearTimeout(t);
+	});
 
 	const recent = $derived(
 		RECENT_PLACES.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()))
@@ -51,20 +88,26 @@
 	async function planTo(dest: Place) {
 		planning = true;
 		destination = dest;
+		choosing = false;
 		lastRoutedParking = null;
+		mapView.parking = [];
+		mapView.selectedParking = null;
 		try {
-			const route = await fetchRoute(startPlace(), dest);
-			// New destination → fit the viewport to the whole route.
-			mapView.setRoute(route, true);
-			if (route.source === 'mock') toast.show('Showing a demo route (live routing unavailable)');
-			// Load nearby bike parking around the destination (non-fatal if it fails).
-			try {
-				mapView.parking = await fetchBikeParking(dest.coord);
-				mapView.selectedParking = null;
-			} catch (e) {
-				console.error('Bike parking lookup failed:', e);
-				mapView.parking = [];
+			offered = await fetchRouteOptions(startPlace(), dest);
+			if (!offered.length) throw new Error('No routes returned');
+			if (offered[0].source === 'mock') {
+				toast.show('Showing a demo route (live routing unavailable)');
 			}
+			const ordered = navSettings.avoidRoads ? byFewestRoads(offered) : offered;
+			if (ordered.length > 1) {
+				// Route Selection: show them all, first one selected, wait for Confirm.
+				mapView.setAlternatives(ordered);
+				choosing = true;
+			} else {
+				mapView.confirmAlternative();
+				mapView.setRoute(ordered[0], true);
+			}
+			await loadParking(dest);
 		} catch (e) {
 			console.error('Routing failed:', e);
 			toast.show('Could not plan a route — please try again');
@@ -72,6 +115,45 @@
 		} finally {
 			planning = false;
 		}
+	}
+
+	/** Bike parking around the destination, if the setting is on (non-fatal if it fails). */
+	async function loadParking(dest: Place) {
+		if (!navSettings.showParking) {
+			mapView.parking = [];
+			mapView.selectedParking = null;
+			return;
+		}
+		try {
+			mapView.parking = await fetchBikeParking(dest.coord);
+			mapView.selectedParking = null;
+		} catch (e) {
+			console.error('Bike parking lookup failed:', e);
+			mapView.parking = [];
+		}
+	}
+
+	/** Keep the selected route and continue to the planned-route view. */
+	function confirmRoute() {
+		mapView.confirmAlternative();
+		choosing = false;
+	}
+
+	function setAvoidRoads(on: boolean) {
+		navSettings.avoidRoads = on;
+		navSettings.save();
+		if (!choosing) return;
+		// Re-order the offered routes, keeping the same one selected.
+		const current = mapView.route;
+		const ordered = on ? byFewestRoads(offered) : offered;
+		mapView.alternatives = ordered;
+		mapView.alternativeIndex = Math.max(0, ordered.indexOf(current!));
+	}
+
+	function setShowParking(on: boolean) {
+		navSettings.showParking = on;
+		navSettings.save();
+		if (destination) loadParking(destination);
 	}
 
 	/** Index we last computed a parking reroute for, so we don't refetch it. */
@@ -83,6 +165,9 @@
 		if (!spot) return;
 		lastRoutedParking = index;
 		planning = true;
+		// rerouting to parking ends any route choice in progress
+		choosing = false;
+		mapView.confirmAlternative();
 		try {
 			const route = await fetchRoute(startPlace(), {
 				name: spot.description,
@@ -116,9 +201,9 @@
 	});
 
 	function onSubmit(v: string) {
-		const dest = resolveQuery(v);
+		const dest = results[0] ?? resolveQuery(v);
 		if (dest) planTo(dest);
-		else if (v.trim()) toast.show(`No preset match for “${v.trim()}” yet`);
+		else if (v.trim()) toast.show(`No place found for “${v.trim()}”`);
 	}
 
 	// ── Navigation mode ──────────────────────────────────────────────────────
@@ -176,6 +261,7 @@
 
 	function reset() {
 		destination = null;
+		choosing = false;
 		query = '';
 		mapView.clear();
 	}
@@ -244,6 +330,80 @@
 				</li>
 			{/each}
 		</ol>
+	{:else if showSettings}
+		<!-- ── Navigation Settings ─────────────────────────────────────── -->
+		<div class="sheet-head">
+			<h2>Navigation Settings</h2>
+			<button
+				class="clear"
+				type="button"
+				aria-label="Close settings"
+				onclick={() => (showSettings = false)}
+			>
+				<X size={22} />
+			</button>
+		</div>
+		<label class="setting">
+			<span>Show nearby bicycle parking at destination</span>
+			<input
+				type="checkbox"
+				role="switch"
+				checked={navSettings.showParking}
+				onchange={(e) => setShowParking(e.currentTarget.checked)}
+			/>
+		</label>
+		<label class="setting">
+			<span>
+				Avoid roads
+				<small>Puts routes with the least riding on roads first</small>
+			</span>
+			<input
+				type="checkbox"
+				role="switch"
+				checked={navSettings.avoidRoads}
+				onchange={(e) => setAvoidRoads(e.currentTarget.checked)}
+			/>
+		</label>
+		<Button block variant="secondary" onclick={() => (showSettings = false)}>Done</Button>
+	{:else if choosing && destination}
+		<!-- ── Route Selection: pick one of the offered routes ─────────── -->
+		<div class="sheet-head">
+			<button class="clear" type="button" aria-label="Back" onclick={reset}>
+				<ChevronLeft size={26} />
+			</button>
+			<h2>Route Selection</h2>
+			<button
+				class="clear"
+				type="button"
+				aria-label="Navigation settings"
+				onclick={() => (showSettings = true)}
+			>
+				<Settings size={22} />
+			</button>
+		</div>
+		<ul class="choices">
+			{#each mapView.alternatives as r, i (r)}
+				<li>
+					<button
+						type="button"
+						class="choice"
+						class:selected={i === mapView.alternativeIndex}
+						aria-pressed={i === mapView.alternativeIndex}
+						onclick={() => mapView.chooseAlternative(i)}
+					>
+						<span class="choice-name">Route {i + 1}</span>
+						<span class="choice-meta">
+							<span><Bike size={15} /> {formatDuration(r.duration)}</span>
+							<span><MapPin size={15} /> {formatDistance(r.distance)}</span>
+						</span>
+						{#if r.roadShare != null}
+							<span class="choice-roads">{Math.round(r.roadShare * 100)}% on roads</span>
+						{/if}
+					</button>
+				</li>
+			{/each}
+		</ul>
+		<Button block onclick={confirmRoute}>Confirm</Button>
 	{:else if destination}
 		<!-- ── Planned route: summary, start, parking ──────────────────── -->
 		<div class="plan-head">
@@ -312,9 +472,11 @@
 			bind:value={query}
 			onback={() => goto(resolve('/map'))}
 			onsubmit={onSubmit}
+			onsettings={() => (showSettings = true)}
 		/>
 
 		<div class="chips">
+			<Chip label="Saved" icon={Bookmark} onclick={() => goto(resolve('/profile/saved'))} />
 			<Chip label="Parking near me" icon={ParkingSquare} onclick={parkingNearMe} />
 			<Chip
 				label="Popular Spots"
@@ -322,6 +484,17 @@
 				onclick={() => toast.show('Popular spots coming soon')}
 			/>
 		</div>
+
+		{#if query.trim().length >= 2}
+			<h3>Places</h3>
+			<ul class="list">
+				{#each results as p (p.name)}
+					<RecentItem title={p.name} onclick={() => planTo(p)} />
+				{:else}
+					<li class="empty">Searching…</li>
+				{/each}
+			</ul>
+		{/if}
 
 		<h3>Recent</h3>
 		<ul class="list">
@@ -368,6 +541,118 @@
 	.empty {
 		padding: var(--sp-3) 0;
 		color: var(--text-muted);
+	}
+
+	/* ── Settings + Route Selection ─────────────────────────────────── */
+	.sheet-head {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		margin-bottom: var(--sp-2);
+	}
+	.sheet-head h2 {
+		flex: 1;
+	}
+	.setting {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--sp-3);
+		min-height: var(--tap);
+		padding: var(--sp-2) 0;
+		border-bottom: 1px solid var(--border);
+		font-weight: 600;
+	}
+	.setting small {
+		display: block;
+		font-weight: 400;
+		font-size: var(--fs-xs);
+		color: var(--text-muted);
+	}
+	.setting:last-of-type {
+		margin-bottom: var(--sp-4);
+	}
+	/* checkbox drawn as an on/off switch, like the sketch */
+	.setting input {
+		flex: none;
+		appearance: none;
+		width: 52px;
+		height: 30px;
+		margin: 0;
+		border: 2px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		position: relative;
+		cursor: pointer;
+		transition: background 0.15s;
+	}
+	.setting input::after {
+		content: '';
+		position: absolute;
+		top: 3px;
+		left: 3px;
+		width: 20px;
+		height: 20px;
+		border-radius: 50%;
+		background: var(--border-strong);
+		transition: transform 0.15s;
+	}
+	.setting input:checked {
+		background: var(--accent);
+		border-color: var(--accent);
+	}
+	.setting input:checked::after {
+		background: var(--surface);
+		transform: translateX(22px);
+	}
+	.setting input:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.choices {
+		list-style: none;
+		margin: 0 0 var(--sp-3);
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-2);
+	}
+	.choice {
+		width: 100%;
+		display: grid;
+		grid-template-columns: 1fr auto;
+		align-items: center;
+		gap: 2px var(--sp-3);
+		padding: var(--sp-2) var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		text-align: left;
+		cursor: pointer;
+	}
+	.choice.selected {
+		background: var(--border-strong);
+		color: var(--surface);
+	}
+	.choice-name {
+		font-size: var(--fs-lg);
+		font-weight: 800;
+	}
+	.choice-meta {
+		display: flex;
+		gap: var(--sp-3);
+		font-size: var(--fs-sm);
+		font-weight: 700;
+	}
+	.choice-meta span {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-1);
+	}
+	.choice-roads {
+		grid-column: 1 / -1;
+		font-size: var(--fs-xs);
+		opacity: 0.8;
 	}
 
 	/* ── Planned route view ─────────────────────────────────────────── */
