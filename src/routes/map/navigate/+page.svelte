@@ -23,10 +23,16 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import RecentItem from '#lib/components/RecentItem.svelte';
 	import Button from '#lib/components/Button.svelte';
-	import { RECENT_PLACES } from '#lib/mocks/data.ts';
 	import { DEFAULT_ORIGIN, PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
 	import { byFewestRoads, fetchRoute, fetchRouteOptions } from '#lib/services/routing.ts';
 	import { searchPlaces } from '#lib/services/search.ts';
+	import {
+		popularSpots,
+		recentPlaces,
+		recordVisit,
+		type PopularSpot,
+		type RecentPlace
+	} from '#lib/services/places.ts';
 	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
 	import { fetchBikeParking } from '#lib/services/bikeParking.ts';
 	import { distance, formatDistance, formatDuration } from '#lib/geo.ts';
@@ -71,9 +77,40 @@
 		return () => clearTimeout(t);
 	});
 
+	/** your recent destinations (from your account) */
+	let recents = $state<RecentPlace[] | null>(null);
 	const recent = $derived(
-		RECENT_PLACES.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()))
+		(recents ?? []).filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()))
 	);
+
+	/** Popular Spots, shown instead of Recent after tapping the chip */
+	let popular = $state<PopularSpot[] | null>(null);
+	let showPopular = $state(false);
+
+	function loadRecents() {
+		recentPlaces()
+			.then((r) => (recents = r))
+			.catch((e) => {
+				console.error('Recent places failed to load:', e);
+				recents = [];
+			});
+	}
+
+	$effect(() => {
+		if (auth.ready) loadRecents();
+	});
+
+	async function togglePopular() {
+		showPopular = !showPopular;
+		if (!showPopular) return;
+		popular = null;
+		try {
+			popular = await popularSpots(startPlace().coord);
+		} catch (e) {
+			console.error('Popular spots failed to load:', e);
+			popular = [];
+		}
+	}
 
 	/** Where the ride starts: live GPS if we have it, else the demo origin. */
 	function startPlace(): Place {
@@ -83,7 +120,7 @@
 	/** Look up a typed query against the recent places and preset destinations. */
 	function resolveQuery(q: string): Place | null {
 		const needle = q.trim().toLowerCase();
-		const recentMatch = RECENT_PLACES.find((p) => p.name.toLowerCase().includes(needle));
+		const recentMatch = recents?.find((p) => p.name.toLowerCase().includes(needle));
 		if (recentMatch) return { name: recentMatch.name, coord: recentMatch.coord };
 		return PRESET_DESTINATIONS.find((p) => p.name.toLowerCase().includes(needle)) ?? null;
 	}
@@ -101,6 +138,10 @@
 			if (offered[0].source === 'mock') {
 				toast.show('Showing a demo route (live routing unavailable)');
 			}
+			// remember it for Recent (and, in total, Popular Spots)
+			recordVisit(dest, offered[0])
+				.then(loadRecents)
+				.catch((e) => console.error('Saving recent place failed:', e));
 			const ordered = navSettings.avoidRoads ? byFewestRoads(offered) : offered;
 			if (ordered.length > 1) {
 				// Route Selection: show them all, first one selected, wait for Confirm.
@@ -537,11 +578,7 @@
 		<div class="chips">
 			<Chip label="Saved" icon={Bookmark} onclick={() => goto(resolve('/profile/saved'))} />
 			<Chip label="Parking near me" icon={ParkingSquare} onclick={parkingNearMe} />
-			<Chip
-				label="Popular Spots"
-				icon={Flame}
-				onclick={() => toast.show('Popular spots coming soon')}
-			/>
+			<Chip label={showPopular ? 'Recent' : 'Popular Spots'} icon={Flame} onclick={togglePopular} />
 		</div>
 
 		{#if query.trim().length >= 2}
@@ -555,19 +592,48 @@
 			</ul>
 		{/if}
 
-		<h3>Recent</h3>
-		<ul class="list">
-			{#each recent as p (p.name)}
-				<RecentItem
-					title={p.name}
-					minutes={p.minutes}
-					km={p.km}
-					onclick={() => planTo({ name: p.name, coord: p.coord })}
-				/>
-			{:else}
-				<li class="empty">No recent places match “{query}”</li>
-			{/each}
-		</ul>
+		{#if showPopular}
+			<h3>Popular spots</h3>
+			<ul class="list">
+				{#if popular === null}
+					<li class="empty">Loading…</li>
+				{:else}
+					{#each popular as p (p.name)}
+						<RecentItem
+							title={p.name}
+							detail="{formatDistance(p.away)} away{p.riders
+								? ` · ${p.riders} riders went here`
+								: ''}"
+							onclick={() => planTo({ name: p.name, coord: p.coord })}
+						/>
+					{/each}
+				{/if}
+			</ul>
+		{:else}
+			<h3>Recent</h3>
+			<ul class="list">
+				{#if recents === null}
+					<li class="empty">Loading…</li>
+				{:else}
+					{#each recent as p (p.name)}
+						<RecentItem
+							title={p.name}
+							minutes={p.duration_s != null ? Math.round(p.duration_s / 60) : undefined}
+							km={p.distance_m != null ? Math.round(p.distance_m / 100) / 10 : undefined}
+							onclick={() => planTo({ name: p.name, coord: p.coord })}
+						/>
+					{:else}
+						<li class="empty">
+							{query.trim()
+								? `No recent places match “${query.trim()}”`
+								: auth.user
+									? 'Places you navigate to will show up here.'
+									: 'Log in to keep your recent places.'}
+						</li>
+					{/each}
+				{/if}
+			</ul>
+		{/if}
 	{/if}
 </Panel>
 

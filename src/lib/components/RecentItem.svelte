@@ -5,10 +5,12 @@
 		title: string;
 		minutes?: number;
 		km?: number;
+		/** free text instead of the time/distance line, e.g. "2.3 km away" */
+		detail?: string;
 		onclick?: () => void;
 	}
 
-	let { title, minutes, km, onclick }: Props = $props();
+	let { title, minutes, km, detail, onclick }: Props = $props();
 </script>
 
 <!-- One "Recent" row: ↺ Tampines Mall / 🚲 25 min ride  📍…📍 9 km -->
@@ -17,7 +19,9 @@
 		<History size={20} />
 		<span class="text">
 			<span class="title">{title}</span>
-			{#if minutes != null || km != null}
+			{#if detail}
+				<span class="meta"><span>{detail}</span></span>
+			{:else if minutes != null || km != null}
 				<span class="meta">
 					{#if minutes != null}<span><Bike size={16} /> {minutes} min ride</span>{/if}
 					{#if km != null}<span><Route size={16} /> {km} km</span>{/if}
