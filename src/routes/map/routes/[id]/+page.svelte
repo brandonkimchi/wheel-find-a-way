@@ -4,8 +4,19 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { onDestroy } from 'svelte';
-	import { Bike, Bookmark, ChevronLeft, CircleUser, MapPin, Share, Trash2 } from '@lucide/svelte';
+	import {
+		Bike,
+		Bookmark,
+		ChevronLeft,
+		CircleUser,
+		MapPin,
+		MessageSquare,
+		Share,
+		Star,
+		Trash2
+	} from '@lucide/svelte';
 	import Button from '#lib/components/Button.svelte';
+	import RouteReviews from '#lib/components/RouteReviews.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import {
@@ -49,6 +60,19 @@
 	});
 
 	onDestroy(() => mapView.clear());
+
+	/** a review changed: reload the route for its new average */
+	async function refreshRating() {
+		if (!route) return;
+		try {
+			const fresh = await getRoute(route.id);
+			route.rating_avg = fresh.rating_avg;
+			route.rating_count = fresh.rating_count;
+			route.comment_count = fresh.comment_count;
+		} catch (e) {
+			console.error('Route refresh failed:', e);
+		}
+	}
 
 	function back() {
 		if (history.length > 1) history.back();
@@ -118,6 +142,17 @@
 		<p class="note">Loading…</p>
 	{:else}
 		<div class="actions">
+			<a class="pill" href="#reviews" aria-label="Rating, {route.rating_count ?? 0} ratings">
+				<Star size={18} />
+				{route.rating_count
+					? `${Number(route.rating_avg).toFixed(1)} (${route.rating_count})`
+					: 'No ratings'}
+			</a>
+			<a class="pill" href="#reviews" aria-label="{route.comment_count ?? 0} comments">
+				<MessageSquare size={18} />
+				{route.comment_count ?? 0}
+			</a>
+			<span class="spacer"></span>
 			{#if mine}
 				<label class="share-toggle">
 					<input
@@ -168,6 +203,8 @@
 		</div>
 
 		<Button block variant="secondary" onclick={openInMap}>Open route in map</Button>
+
+		<RouteReviews routeId={route.id} {mine} onchange={refreshRating} />
 	{/if}
 </Panel>
 
@@ -207,11 +244,17 @@
 	}
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--sp-2);
 	}
-	.share-toggle {
+	.spacer {
 		flex: 1;
+	}
+	/* own line under the buttons, so the row doesn't get crowded */
+	.share-toggle {
+		order: 10;
+		flex-basis: 100%;
 		display: flex;
 		align-items: center;
 		gap: var(--sp-2);
@@ -221,6 +264,21 @@
 		width: 20px;
 		height: 20px;
 		accent-color: var(--accent);
+	}
+	.pill {
+		height: 40px;
+		display: inline-flex;
+		align-items: center;
+		gap: var(--sp-1);
+		padding: 0 var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		color: inherit;
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		white-space: nowrap;
+		text-decoration: none;
 	}
 	.round {
 		width: 40px;
