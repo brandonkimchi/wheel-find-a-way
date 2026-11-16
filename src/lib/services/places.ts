@@ -65,6 +65,13 @@ export async function recordVisit(place: Place, route?: { distance: number; dura
 	if (error) throw error;
 }
 
+/** Forget every place you've navigated to (empties Recent). */
+export async function clearRecentPlaces() {
+	if (!supabase || !auth.user) return;
+	const { error } = await db().from('place_visits').delete().eq('user_id', auth.user.id);
+	if (error) throw error;
+}
+
 /** Your most recent distinct destinations, newest first. */
 export async function recentPlaces(limit = 8): Promise<RecentPlace[]> {
 	if (!supabase || !auth.user) return [];

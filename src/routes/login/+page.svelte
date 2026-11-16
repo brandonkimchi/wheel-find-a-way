@@ -45,8 +45,19 @@
 		required
 		bind:value={password}
 	/>
+	<a class="forgot" href={resolve('/forgot')}>Forgot password?</a>
 
 	{#snippet footer()}
 		Don't have an account? <a href={resolve('/signup')}>Create one</a>
 	{/snippet}
 </AuthForm>
+
+<style>
+	.forgot {
+		align-self: flex-end;
+		margin-top: calc(-1 * var(--sp-1));
+		color: var(--accent);
+		font-size: var(--fs-sm);
+		font-weight: 600;
+	}
+</style>

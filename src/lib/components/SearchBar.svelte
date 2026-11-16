@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { ChevronLeft, Search, Settings } from '@lucide/svelte';
-	import { toast } from '#lib/stores/toast.svelte.ts';
 
 	interface Props {
 		placeholder: string;
 		value?: string;
 		onback: () => void;
 		onsubmit?: (value: string) => void;
-		/** gear button; without it the button says "coming soon" */
+		/** gear button; without it there's no gear */
 		onsettings?: () => void;
 	}
 
@@ -30,14 +29,11 @@
 		<span class="visually-hidden">{placeholder}</span>
 		<input type="search" {placeholder} bind:value enterkeyhint="search" autocomplete="off" />
 	</label>
-	<button
-		class="icon-btn"
-		type="button"
-		aria-label="Settings"
-		onclick={() => (onsettings ? onsettings() : toast.show('Ride preferences coming soon'))}
-	>
-		<Settings size={24} />
-	</button>
+	{#if onsettings}
+		<button class="icon-btn" type="button" aria-label="Navigation settings" onclick={onsettings}>
+			<Settings size={24} />
+		</button>
+	{/if}
 </form>
 
 <style>
