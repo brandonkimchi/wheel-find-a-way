@@ -81,12 +81,23 @@ export async function answeredIds(): Promise<Set<string>> {
 	return new Set(data.map((r) => r.hazard_id as string));
 }
 
+/** Send a report; returns its id so it can be undone right away. */
 export async function reportHazard(kind: HazardKind, description: string, at: LngLat) {
-	const { error } = await db()
+	const { data, error } = await db()
 		.from('hazards')
-		.insert({ kind, description: description.trim(), lng: at[0], lat: at[1] });
+		.insert({ kind, description: description.trim(), lng: at[0], lat: at[1] })
+		.select('id')
+		.single();
 	if (error) throw error;
+	return data.id as string;
 }
+
+/** Report kinds that physically block the path and deserve a mid-ride warning. */
+export const OBSTRUCTION_KINDS: ReadonlySet<HazardKind> = new Set([
+	'closure',
+	'construction',
+	'hazard'
+]);
 
 export async function answerHazard(id: string, stillThere: boolean) {
 	const { error } = await db()

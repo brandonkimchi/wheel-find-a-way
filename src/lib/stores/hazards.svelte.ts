@@ -57,6 +57,53 @@ class HazardStore {
 		if (this.#lastView) return this.load(this.#lastView, true);
 	}
 
+	/**
+	 * Load (fresh) every hazard along a route line, e.g. when a ride starts, so
+	 * the "obstruction ahead" warning sees reports made after the map opened.
+	 */
+	loadFor(line: LngLat[]) {
+		if (line.length === 0) return;
+		let w = Infinity,
+			s = Infinity,
+			e = -Infinity,
+			n = -Infinity;
+		for (const [lng, lat] of line) {
+			if (lng < w) w = lng;
+			if (lng > e) e = lng;
+			if (lat < s) s = lat;
+			if (lat > n) n = lat;
+		}
+		// about 200 m of margin either side
+		const pad = 0.002;
+		return this.load(
+			[
+				[w - pad, s - pad],
+				[e + pad, n + pad]
+			],
+			true
+		);
+	}
+
+	/**
+	 * The report you just sent, so Navigate can offer to reroute around it at
+	 * once (the list only catches up after the next load). Null when consumed.
+	 */
+	justReported = $state<Hazard | null>(null);
+	/** id of a report you took back with Undo, so any prompt about it goes away */
+	withdrawnId = $state<string | null>(null);
+
+	reported(h: Hazard) {
+		this.justReported = h;
+		this.withdrawnId = null;
+		this.refresh();
+	}
+
+	withdrawn(id: string) {
+		if (this.justReported?.id === id) this.justReported = null;
+		this.withdrawnId = id;
+		this.refresh();
+	}
+
 	markAnswered(id: string) {
 		this.answered = new Set([...this.answered, id]);
 	}

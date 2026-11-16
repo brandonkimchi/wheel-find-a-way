@@ -1,3 +1,4 @@
+import { SvelteSet } from 'svelte/reactivity';
 import { bearing, cumulative, distance, lerp } from '#lib/geo.ts';
 import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 import type { LngLat, Place } from '#lib/types.ts';
@@ -111,6 +112,21 @@ class Location {
 	/** Mock replay speed-up, e.g. 4 = four times real speed. */
 	playbackRate = $state(4);
 
+	/**
+	 * Reasons the simulated rider is standing still (a report sheet, a reroute
+	 * card…). Replay pauses while any are held; real GPS is never affected.
+	 */
+	#holds = new SvelteSet<string>();
+	get paused() {
+		return this.#holds.size > 0;
+	}
+	hold(reason: string) {
+		this.#holds.add(reason);
+	}
+	release(reason: string) {
+		this.#holds.delete(reason);
+	}
+
 	#watchId: number | null = null;
 	#timer: ReturnType<typeof setInterval> | null = null;
 
@@ -213,6 +229,7 @@ class Location {
 		this.speed = speedMs;
 
 		this.#timer = setInterval(() => {
+			if (this.paused) return; // deciding something: the rider waits
 			travelled = Math.min(total, travelled + speedMs * (tickMs / 1000) * this.playbackRate);
 			while (seg < line.length - 2 && cum[seg + 1] < travelled) seg++;
 			const segLen = cum[seg + 1] - cum[seg] || 1;
@@ -223,6 +240,20 @@ class Location {
 				this.stop();
 			}
 		}, tickMs);
+	}
+
+	/**
+	 * Stand still at a fixed spot (simulated rides): no GPS, no replay. Used by the
+	 * "Simulate ride" setting so demos always begin from the same place.
+	 */
+	placeAt(coord: LngLat) {
+		this.stop();
+		this.mode = 'mock';
+		this.status = 'ok';
+		this.error = null;
+		this.accuracy = Infinity;
+		this.position = coord;
+		this.speed = 0;
 	}
 
 	stop() {

@@ -9,15 +9,18 @@
 	import {
 		Bike,
 		Bookmark,
+		Flag,
 		Flame,
 		MapPin,
+		OctagonAlert,
 		ParkingSquare,
 		Play,
 		X,
 		ChevronLeft,
 		Settings,
 		Square,
-		TriangleAlert
+		TriangleAlert,
+		TreePine
 	} from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
@@ -36,18 +39,30 @@
 	} from '#lib/services/places.ts';
 	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
 	import { fetchBikeParking } from '#lib/services/bikeParking.ts';
-	import { distance, formatDistance, formatDuration } from '#lib/geo.ts';
-	import { answerHazard, hazardsOnRoute, kindLabel, type Hazard } from '#lib/services/hazards.ts';
+	import {
+		cumulative,
+		distance,
+		formatDistance,
+		formatDuration,
+		lineOverlap,
+		nearestIndex,
+		pointAhead
+	} from '#lib/geo.ts';
+	import {
+		answerHazard,
+		hazardsOnRoute,
+		kindLabel,
+		OBSTRUCTION_KINDS,
+		type Hazard
+	} from '#lib/services/hazards.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { maneuverIcon } from '#lib/map/maneuverIcon.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
+	import { ride, saveRecording } from '#lib/stores/ride.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
-	import type { Place, Route } from '#lib/types.ts';
-
-	/** Flip to true to replay the planned route as fake GPS (test nav from a chair). */
-	const SIMULATE = false;
+	import type { LngLat, Place, Route } from '#lib/types.ts';
 
 	let query = $state('');
 	let planning = $state(false);
@@ -126,7 +141,39 @@
 		return PRESET_DESTINATIONS.find((p) => p.name.toLowerCase().includes(needle)) ?? null;
 	}
 
-	async function planTo(dest: Place) {
+	/**
+	 * Where to tell the router to steer around a hazard. A report made right where
+	 * the rider stands would fence in the start point (the router then finds no
+	 * route at all), so such a spot is pushed ~80 m ahead along the line instead.
+	 */
+	const ON_TOP_M = 70;
+	function avoidSpot(line: LngLat[], h: Hazard, from: LngLat): LngLat {
+		const at: LngLat = [h.lng, h.lat];
+		return distance(at, from) < ON_TOP_M ? pointAhead(line, at, 80) : at;
+	}
+
+	/** Reported closures/construction/hazards lying on any of these routes (each once). */
+	function blockingOn(routes: Route[]): Hazard[] {
+		// plain Set: local bookkeeping for one call, nothing reactive reads it
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const seen = new Set<string>();
+		return routes.flatMap((r) =>
+			hazardsOnRoute(r.coordinates, hazards.list).filter((h) => {
+				if (!OBSTRUCTION_KINDS.has(h.kind) || seen.has(h.id)) return false;
+				seen.add(h.id);
+				return true;
+			})
+		);
+	}
+	const blockingCount = (r: Route | null) => (r ? blockingOn([r]).length : 0);
+
+	/**
+	 * Plan to `dest`. If the routes on offer pass reported obstructions, also ask
+	 * for routes that steer around them, so the rider can choose to avoid them.
+	 * `again` = re-planning the same destination (e.g. "Avoid them"): don't count
+	 * it as another visit.
+	 */
+	async function planTo(dest: Place, again = false) {
 		planning = true;
 		destination = dest;
 		choosing = false;
@@ -134,15 +181,42 @@
 		mapView.parking = [];
 		mapView.selectedParking = null;
 		try {
-			offered = await fetchRouteOptions(startPlace(), dest);
+			const from = startPlace();
+			offered = await fetchRouteOptions(from, dest);
 			if (!offered.length) throw new Error('No routes returned');
 			if (offered[0].source === 'mock') {
 				toast.show('Showing a demo route (live routing unavailable)');
 			}
 			// remember it for Recent (and, in total, Popular Spots)
-			recordVisit(dest, offered[0])
-				.then(loadRecents)
-				.catch((e) => console.error('Saving recent place failed:', e));
+			if (!again) {
+				recordVisit(dest, offered[0])
+					.then(loadRecents)
+					.catch((e) => console.error('Saving recent place failed:', e));
+			}
+
+			// Fresh reports along the way, then a detour option for anything blocking.
+			await hazards.loadFor(offered.flatMap((r) => r.coordinates));
+			const blocking = blockingOn(offered);
+			if (blocking.length) {
+				try {
+					const detours = await fetchRouteOptions(
+						from,
+						dest,
+						blocking.map((h) => avoidSpot(offered[0].coordinates, h, from.coord))
+					);
+					for (const d of detours) {
+						const clear = hazardsOnRoute(d.coordinates, blocking).length === 0;
+						const fresh = offered.every((o) => lineOverlap(d.coordinates, o.coordinates) < 0.8);
+						if (clear && fresh) offered.push(d);
+					}
+					if (!offered.some((r) => blockingCount(r) === 0)) {
+						toast.show('No route avoids the reported hazards — they are marked in red', 3500);
+					}
+				} catch (e) {
+					console.error('Detour planning failed:', e);
+				}
+			}
+
 			const ordered = navSettings.avoidRoads ? byFewestRoads(offered) : offered;
 			if (ordered.length > 1) {
 				// Route Selection: show them all, first one selected, wait for Confirm.
@@ -205,6 +279,20 @@
 		navSettings.save();
 		if (destination) loadParking(destination);
 	}
+
+	/** "Mostly paths & PCN", "Half on roads"… from the provider's road share. */
+	function pathsLabel(r: Route): string | null {
+		if (r.roadShare == null) return null;
+		const paths = Math.round((1 - r.roadShare) * 100);
+		return `${paths}% on paths & park connectors`;
+	}
+
+	/** The offered route with the least riding on roads (when any route reports it). */
+	const bestForPcn = $derived.by(() => {
+		const known = mapView.alternatives.filter((r) => r.roadShare != null);
+		if (known.length < 2) return null;
+		return known.reduce((a, b) => (b.roadShare! < a.roadShare! ? b : a));
+	});
 
 	/** Index we last computed a parking reroute for, so we don't refetch it. */
 	let lastRoutedParking: number | null = null;
@@ -318,16 +406,158 @@
 	function startNavigation() {
 		if (!mapView.route) return;
 		mapView.startNavigation();
-		// Dev-only: replay the route line as fake GPS so you can test from a chair.
-		if (SIMULATE) location.startMock(mapView.route.coordinates);
+		dismissed.clear();
+		obstruction = null;
+		// Fresh reports along the whole route, so the warning doesn't rely on what
+		// happened to be loaded when the map opened.
+		hazards.loadFor(mapView.route.coordinates);
+		// Simulate ride (dev): replay the route line as fake GPS so you can test from a chair.
+		if (navSettings.simulate) location.startMock(mapView.route.coordinates);
 	}
+
+	// While riding, re-check for new reports along the route every 30 s.
+	$effect(() => {
+		if (!mapView.navigating) return;
+		const t = setInterval(() => {
+			const line = mapView.route?.coordinates;
+			if (line) hazards.loadFor(line);
+		}, 30_000);
+		return () => clearInterval(t);
+	});
 
 	/** End the ride and return to the planned-route view. */
 	function endNavigation() {
 		mapView.stopNavigation();
-		if (SIMULATE) {
-			location.stop();
-			location.startGps();
+		obstruction = null;
+		// A simulated rider stays where the ride ended, so a recording can be stopped there.
+		if (navSettings.simulate) location.stop();
+	}
+
+	// ── Arrival ──────────────────────────────────────────────────────────────
+	/** this close (metres) to the end of the route counts as arrived */
+	const ARRIVE_WITHIN_M = 30;
+	const arrived = $derived.by(() => {
+		const route = mapView.route;
+		const p = location.position;
+		if (!mapView.navigating || !route || !p) return false;
+		const end = route.coordinates.at(-1);
+		return (
+			!!end &&
+			(distance(p, end) < ARRIVE_WITHIN_M || mapView.progressIndex >= route.coordinates.length - 1)
+		);
+	});
+
+	/** Arrived with a recording running: stop it, save it, and open the saved ride. */
+	async function finishRide() {
+		endNavigation();
+		if (!ride.recording) return;
+		const finished = ride.stop();
+		if (finished.demo) location.startGps();
+		const id = await saveRecording(finished);
+		if (id) await goto(resolve('/map/routes/[id]', { id }));
+	}
+
+	// ── "Obstruction ahead" banner + bypass ──────────────────────────────────
+	/** warn about a closure this far ahead along the route (metres) */
+	const WARN_AHEAD_M = 400;
+	/** a hazard just behind the rider still counts (GPS lag) */
+	const AVOID_BEHIND_M = 20;
+	/** the obstruction we're warning about right now */
+	let obstruction = $state<Hazard | null>(null);
+	let bypassing = $state(false);
+	/** obstructions the rider chose to ignore this ride */
+	// plain Set on purpose: bookkeeping only, nothing on screen depends on it
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	const dismissed = new Set<string>();
+
+	/** Closures, construction and hazards on the route within WARN_AHEAD_M of the rider. */
+	$effect(() => {
+		const route = mapView.route;
+		const p = location.position;
+		const from = mapView.progressIndex;
+		if (!mapView.navigating || !route || !p || obstruction || arrived) return;
+		const line = route.coordinates;
+		if (line.length < 2) return;
+		const cum = cumulative(line);
+		const next = hazardsOnRoute(line, hazards.list).find((h) => {
+			if (!OBSTRUCTION_KINDS.has(h.kind) || dismissed.has(h.id)) return false;
+			// your own report: you already know it's there
+			if (h.user_id === auth.user?.id) return false;
+			const at = nearestIndex(line, [h.lng, h.lat]);
+			const ahead = cum[at] - cum[from];
+			return ahead >= -AVOID_BEHIND_M && ahead <= WARN_AHEAD_M;
+		});
+		if (next) {
+			obstruction = next;
+			asked.add(next.id); // the banner replaces the "still there?" question
+		}
+	});
+
+	/**
+	 * You just reported something blocking the path while a route is on the map
+	 * (planned or riding it): offer to reroute now.
+	 */
+	$effect(() => {
+		const own = hazards.justReported;
+		if (!own || !mapView.route || obstruction) return;
+		hazards.justReported = null;
+		if (OBSTRUCTION_KINDS.has(own.kind) && !dismissed.has(own.id)) obstruction = own;
+	});
+
+	/** Undo on the report toast takes the prompt away with it. */
+	$effect(() => {
+		const gone = hazards.withdrawnId;
+		if (gone && obstruction?.id === gone) obstruction = null;
+	});
+
+	const ownReport = $derived(!!obstruction && obstruction.user_id === auth.user?.id);
+
+	// While a card waits for an answer (reroute? still there?), a simulated rider
+	// stands still so the choice can be made calmly. Released when the page leaves.
+	$effect(() => {
+		if (obstruction || asking) location.hold('card');
+		else location.release('card');
+		return () => location.release('card');
+	});
+
+	function ignoreObstruction() {
+		if (obstruction) dismissed.add(obstruction.id);
+		obstruction = null;
+	}
+
+	/** Re-plan from here to the destination, steering around the obstruction. */
+	async function bypass() {
+		const h = obstruction;
+		const route = mapView.route;
+		if (!h || !route) return;
+		bypassing = true;
+		try {
+			const from = startPlace();
+			const options = await fetchRouteOptions(from, route.to, [
+				avoidSpot(route.coordinates, h, from.coord)
+			]);
+			if (!options.length) throw new Error('No routes returned');
+			const ordered = navSettings.avoidRoads ? byFewestRoads(options) : options;
+			const detour = ordered[0];
+			dismissed.add(h.id);
+			obstruction = null;
+			if (hazardsOnRoute(detour.coordinates, [h]).length > 0) {
+				// Every option still goes past it: keep the current route rather than
+				// swap to one that is no better.
+				toast.show('No detour found — every route goes past it. Ride carefully.', 3500);
+				return;
+			}
+			// Keep navigating on the new line from where the rider is now.
+			mapView.setRoute(detour, false);
+			mapView.progressIndex = 0;
+			hazards.loadFor(detour.coordinates);
+			if (navSettings.simulate && mapView.navigating) location.startMock(detour.coordinates);
+			toast.show(`Rerouted · ${formatDistance(detour.distance)} to ${route.to.name}`, 3000);
+		} catch (e) {
+			console.error('Bypass failed:', e);
+			toast.show('Could not find a way around — try again');
+		} finally {
+			bypassing = false;
 		}
 	}
 
@@ -380,15 +610,37 @@
 
 	// Leaving the Navigate screen clears the map overlays it added.
 	onDestroy(() => {
-		if (SIMULATE && mapView.navigating) {
-			location.stop();
-			location.startGps();
-		}
+		if (navSettings.simulate && mapView.navigating) location.stop();
 		mapView.clear();
 	});
 </script>
 
-{#if asking}
+{#if obstruction}
+	<div class="hazard-ask obstruction" role="alertdialog" aria-labelledby="obstruction-title">
+		<p id="obstruction-title">
+			<OctagonAlert size={18} />
+			{#if ownReport}
+				{kindLabel(obstruction.kind)} reported — reroute around it?
+			{:else}
+				{kindLabel(obstruction.kind)} ahead on your route
+			{/if}
+		</p>
+		<p class="ask-desc">
+			{obstruction.description ||
+				(ownReport
+					? 'Thanks — other riders will see this.'
+					: 'Another rider reported the path is blocked.')}
+		</p>
+		<div class="ask-buttons">
+			<button type="button" class="primary" disabled={bypassing} onclick={bypass}>
+				{bypassing ? 'Finding a way around…' : ownReport ? 'Reroute' : 'Bypass'}
+			</button>
+			<button type="button" disabled={bypassing} onclick={ignoreObstruction}>
+				{ownReport ? 'Keep going' : 'Ignore'}
+			</button>
+		</div>
+	</div>
+{:else if asking}
 	<div class="hazard-ask" role="alertdialog" aria-labelledby="ask-title">
 		<p id="ask-title">Is the {kindLabel(asking.kind).toLowerCase()} still there?</p>
 		{#if asking.description}<p class="ask-desc">{asking.description}</p>{/if}
@@ -404,23 +656,48 @@
 <Panel>
 	{#if mapView.navigating && mapView.route}
 		<!-- ── Navigating: turn-by-turn directions ─────────────────────── -->
-		<div class="nav-head">
-			{#if currentStep}
-				{@const Icon = maneuverIcon(currentStep.maneuver)}
-				<div class="turn-icon"><Icon size={28} /></div>
+		{#if arrived}
+			<div class="arrived" role="status">
+				<Flag size={28} />
 				<div class="turn-text">
-					<span class="instruction">{currentStep.instruction}</span>
-					<span class="turn-dist">{formatDistance(currentStep.distance)}</span>
+					<span class="instruction">You've arrived at {mapView.route.to.name}</span>
+					{#if ride.recording}
+						<span class="turn-dist"
+							>Recording · {ride.clock} · {(ride.metres / 1000).toFixed(1)} km</span
+						>
+					{/if}
 				</div>
-			{/if}
-			<button class="end" type="button" aria-label="End navigation" onclick={endNavigation}>
-				<Square size={16} /> End
-			</button>
-		</div>
+			</div>
+			<div class="arrived-actions">
+				{#if ride.recording}
+					<Button block onclick={finishRide}><Square size={16} /> Finish &amp; save ride</Button>
+					<Button block variant="secondary" onclick={endNavigation}>Done, keep recording</Button>
+				{:else}
+					<Button block onclick={endNavigation}>Done</Button>
+				{/if}
+			</div>
+		{:else}
+			<div class="nav-head">
+				{#if currentStep}
+					{@const Icon = maneuverIcon(currentStep.maneuver)}
+					<div class="turn-icon"><Icon size={28} /></div>
+					<div class="turn-text">
+						<span class="instruction">{currentStep.instruction}</span>
+						<span class="turn-dist">{formatDistance(currentStep.distance)}</span>
+					</div>
+				{/if}
+				<button class="end" type="button" aria-label="End navigation" onclick={endNavigation}>
+					<Square size={16} /> End
+				</button>
+			</div>
+		{/if}
 
 		<p class="summary">
 			<strong>{formatDistance(mapView.route.distance)}</strong>
 			· {formatDuration(mapView.route.duration)}
+			{#if pathsLabel(mapView.route)}
+				<span class="src"><TreePine size={13} /> {pathsLabel(mapView.route)}</span>
+			{/if}
 		</p>
 
 		<h3>Directions</h3>
@@ -460,8 +737,8 @@
 		</label>
 		<label class="setting">
 			<span>
-				Avoid roads
-				<small>Puts routes with the least riding on roads first</small>
+				Prefer park connectors, avoid roads
+				<small>Puts routes with the most riding on PCN and paths first</small>
 			</span>
 			<input
 				type="checkbox"
@@ -497,17 +774,31 @@
 						aria-pressed={i === mapView.alternativeIndex}
 						onclick={() => mapView.chooseAlternative(i)}
 					>
-						<span class="choice-name">Route {i + 1}</span>
+						<span class="choice-name">
+							Route {i + 1}
+							{#if r === bestForPcn}
+								<span class="pcn-tag"><TreePine size={12} /> Best for PCN</span>
+							{/if}
+						</span>
 						<span class="choice-meta">
 							<span><Bike size={15} /> {formatDuration(r.duration)}</span>
 							<span><MapPin size={15} /> {formatDistance(r.distance)}</span>
 						</span>
 						{#if r.roadShare != null}
-							<span class="choice-roads">{Math.round(r.roadShare * 100)}% on roads</span>
+							<span class="choice-roads">
+								{pathsLabel(r)} · {Math.round(r.roadShare * 100)}% on roads
+							</span>
+						{:else if r.source === 'onemap'}
+							<span class="choice-roads">OneMap cycling route (uses park connectors)</span>
 						{/if}
 						{#if hazardCount(r)}
 							<span class="choice-hazards">
-								<TriangleAlert size={13} /> Passes {hazardText(hazardCount(r))}
+								<TriangleAlert size={13} />
+								{hazardText(hazardCount(r))} on the way
+							</span>
+						{:else if mapView.alternatives.some((o) => blockingCount(o) > 0)}
+							<span class="choice-hazards avoids">
+								<OctagonAlert size={13} /> Avoids reported hazards
 							</span>
 						{/if}
 					</button>
@@ -534,12 +825,27 @@
 				<span class="src"
 					>{mapView.route.source === 'onemap' ? 'OneMap' : mapView.route.source}</span
 				>
+				{#if pathsLabel(mapView.route)}
+					<span class="src"><TreePine size={13} /> {pathsLabel(mapView.route)}</span>
+				{/if}
 			</p>
 			{#if hazardCount(mapView.route)}
-				<p class="hazard-warning" role="status">
+				<div class="hazard-warning" role="status">
 					<TriangleAlert size={18} />
-					This route passes {hazardText(hazardCount(mapView.route))}. They're marked in red.
-				</p>
+					<span>
+						This route passes {hazardText(hazardCount(mapView.route))}. They're marked in red.
+					</span>
+					{#if blockingCount(mapView.route) && destination}
+						<button
+							type="button"
+							class="avoid"
+							disabled={planning}
+							onclick={() => planTo(destination!, true)}
+						>
+							Avoid them
+						</button>
+					{/if}
+				</div>
 			{/if}
 			<div class="start">
 				<Button block disabled={planning} onclick={startNavigation}>
@@ -723,6 +1029,25 @@
 		font-weight: 700;
 		cursor: pointer;
 	}
+	.ask-buttons button.primary {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	.ask-buttons button:disabled {
+		opacity: 0.6;
+	}
+	/* "Closure ahead" — same card, red edge so it reads as a warning */
+	.hazard-ask.obstruction {
+		border-color: var(--danger);
+	}
+	.hazard-ask.obstruction #obstruction-title {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--sp-2);
+		color: #a3201b;
+	}
 	.ask-buttons button:active {
 		background: var(--border-strong);
 		color: var(--surface);
@@ -820,7 +1145,21 @@
 		color: var(--surface);
 	}
 	.choice-name {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
 		font-size: var(--fs-lg);
+		font-weight: 800;
+	}
+	.pcn-tag {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: var(--accent-soft);
+		color: var(--accent);
+		font-size: var(--fs-xs);
 		font-weight: 800;
 	}
 	.choice-meta {
@@ -836,12 +1175,41 @@
 	}
 	.choice-hazards {
 		grid-column: 1 / -1;
-		display: inline-flex;
+		width: 100%;
+		display: flex;
 		align-items: center;
 		gap: 4px;
+		min-width: 0;
+		white-space: normal;
 		font-size: var(--fs-xs);
 		font-weight: 700;
+		line-height: 1.3;
 		color: var(--danger);
+	}
+	.choice-hazards :global(svg) {
+		flex: none;
+	}
+	.choice-hazards.avoids {
+		color: var(--accent);
+	}
+	/* "Avoid them" inside the hazard warning */
+	.hazard-warning span {
+		flex: 1;
+	}
+	.hazard-warning .avoid {
+		flex: none;
+		min-height: 32px;
+		padding: 0 var(--sp-3);
+		border: none;
+		border-radius: 999px;
+		background: var(--danger);
+		color: #fff;
+		font-size: var(--fs-xs);
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.hazard-warning .avoid:disabled {
+		opacity: 0.6;
 	}
 	/* the selected (dark) row needs a lighter red to stay readable */
 	.choice.selected .choice-hazards {
@@ -970,6 +1338,26 @@
 		align-items: center;
 		gap: var(--sp-3);
 		margin-top: var(--sp-1);
+	}
+	/* ── Arrived ──────────────────────────────────────────────────── */
+	.arrived {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-3);
+		margin-top: var(--sp-1);
+		padding: var(--sp-3);
+		border-radius: var(--radius);
+		background: var(--accent-soft);
+		color: var(--accent);
+	}
+	.arrived .instruction {
+		color: var(--text);
+	}
+	.arrived-actions {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-2);
+		margin: var(--sp-3) 0;
 	}
 	.turn-icon {
 		flex: none;

@@ -13,7 +13,11 @@
 	} from '#lib/services/account.ts';
 	import { clearRecentPlaces } from '#lib/services/places.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { location } from '#lib/stores/location.svelte.ts';
 	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
+
+	/** Dev builds get a Developer section with the "Simulate ride" switch. */
+	const DEV = import.meta.env.DEV;
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
 
@@ -87,6 +91,14 @@
 	function setPref(key: 'showParking' | 'avoidRoads', on: boolean) {
 		navSettings[key] = on;
 		navSettings.save();
+	}
+
+	/** Dev: on → the map layout parks the rider at SUTD; off → back to real GPS. */
+	function setSimulate(on: boolean) {
+		navSettings.simulate = on;
+		navSettings.save();
+		if (!on) location.startGps();
+		toast.show(on ? 'Simulate ride on — rides start at SUTD' : 'Simulate ride off');
 	}
 
 	async function clearHistory() {
@@ -197,8 +209,8 @@
 				</label>
 				<label class="setting">
 					<span>
-						Avoid roads
-						<small>Puts routes with the least riding on roads first</small>
+						Prefer park connectors, avoid roads
+						<small>Puts routes with the most riding on PCN and paths first</small>
 					</span>
 					<input
 						type="checkbox"
@@ -208,6 +220,24 @@
 					/>
 				</label>
 			</section>
+
+			{#if DEV && navSettings.devUnlocked}
+				<section class="dev">
+					<h3>Developer <span class="tag">dev build only</span></h3>
+					<label class="setting">
+						<span>
+							Simulate ride
+							<small>Start at SUTD and replay routes as fake GPS, for demos and recordings</small>
+						</span>
+						<input
+							type="checkbox"
+							role="switch"
+							checked={navSettings.simulate}
+							onchange={(e) => setSimulate(e.currentTarget.checked)}
+						/>
+					</label>
+				</section>
+			{/if}
 
 			<section>
 				<h3>Account</h3>
@@ -336,6 +366,20 @@
 	}
 	.setting + .setting {
 		border-top: 1px solid var(--border);
+	}
+	/* Developer section: orange edge so nobody mistakes it for a real setting */
+	section.dev {
+		border-left: 4px solid var(--warn);
+	}
+	.tag {
+		display: inline-block;
+		margin-left: var(--sp-1);
+		padding: 0 6px;
+		border-radius: 999px;
+		background: var(--warn);
+		color: #fff;
+		font-size: var(--fs-xs);
+		font-weight: 800;
 	}
 	.setting small {
 		display: block;

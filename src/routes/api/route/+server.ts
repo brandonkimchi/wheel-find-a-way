@@ -2,7 +2,7 @@ import { json, error } from '@sveltejs/kit';
 import { ORS_API_KEY, ONEMAP_TOKEN, ONEMAP_EMAIL, ONEMAP_PASSWORD } from '$app/env/private';
 import { mockRoute } from '#lib/mocks/mockRoute.ts';
 import { getOneMapToken, hasOneMapCredentials } from '#lib/server/onemapAuth.ts';
-import { decodePolyline, distanceToLine, nearestIndex } from '#lib/geo.ts';
+import { decodePolyline, distance, distanceToLine, lineOverlap, nearestIndex } from '#lib/geo.ts';
 import type { LngLat, Maneuver, Place, Route, RouteStep } from '#lib/types.ts';
 import type { RequestHandler } from './$types';
 
@@ -26,13 +26,26 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 		from?: Place;
 		to?: Place;
 		alternatives?: boolean;
+		/** spots to steer clear of, e.g. a reported closure (bypass while riding) */
+		avoid?: LngLat[];
 	} | null;
 	if (!body?.from?.coord || !body?.to?.coord) error(400, 'Expected { from, to } with coords');
 	const { from, to } = body;
+	const avoid = (body.avoid ?? []).filter(
+		(p): p is LngLat => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)
+	);
 
-	if (body.alternatives) return json((await routeOptions(from, to, fetch)).map(atOnePace));
+	if (body.alternatives) return json((await routeOptions(from, to, fetch, avoid)).map(atOnePace));
 	return json(atOnePace(await bestRoute(from, to, fetch)));
 };
+
+/** How close (metres) a route may pass an avoided spot before it counts as going through it. */
+const AVOID_M = 30;
+
+/** Does the route keep clear of every avoided spot? */
+function avoids(route: Route, avoid: LngLat[]): boolean {
+	return avoid.every((p) => distanceToLine(p, route.coordinates) > AVOID_M);
+}
 
 /**
  * Riding speed used for every time estimate, in km/h. Providers disagree wildly
@@ -58,28 +71,45 @@ async function tryOneMap(from: Place, to: Place, fetch: typeof globalThis.fetch)
 	}
 }
 
-/** Up to 3 different routes: OneMap first, then ORS alternatives that aren't near-copies. */
-async function routeOptions(from: Place, to: Place, fetch: typeof globalThis.fetch) {
-	const [main, ors] = await Promise.all([
-		tryOneMap(from, to, fetch),
+/**
+ * Up to 3 different routes: OneMap first, then ORS alternatives that aren't near-copies.
+ * With `avoid`, ORS is asked to route around those spots and any route (OneMap's
+ * included — it can't avoid areas) that still passes one is dropped. If nothing
+ * avoids them all, the unfiltered options come back rather than none.
+ */
+async function routeOptions(
+	from: Place,
+	to: Place,
+	fetch: typeof globalThis.fetch,
+	avoid: LngLat[] = []
+) {
+	const orsOptions = (fenceM: number) =>
 		ORS_API_KEY
-			? openRouteService(from, to, ORS_API_KEY, fetch, true).catch((e) => {
+			? openRouteService(from, to, ORS_API_KEY, fetch, true, avoid, fenceM).catch((e) => {
 					console.error('OpenRouteService alternatives failed:', e);
-					return [];
+					return [] as Route[];
 				})
-			: []
-	]);
-	const routes = main ? [main, ...ors.filter((r) => overlap(r, main) < 0.8)] : ors;
+			: Promise.resolve([] as Route[]);
+
+	const [main, ors] = await Promise.all([tryOneMap(from, to, fetch), orsOptions(AVOID_M * 2)]);
+	let all = main ? [main, ...ors.filter((r) => overlap(r, main) < 0.8)] : ors;
+	let clear = avoid.length ? all.filter((r) => avoids(r, avoid)) : all;
+
+	// Nothing steers clear with a small fence (the router skirts just past it)?
+	// Try once more with a much wider one so it has to pick another street.
+	if (avoid.length && !clear.length && ORS_API_KEY) {
+		const wider = await orsOptions(AVOID_M * 6);
+		const extra = wider.filter((r) => avoids(r, avoid) && all.every((o) => overlap(r, o) < 0.8));
+		all = [...all, ...extra];
+		clear = extra;
+	}
+
+	const routes = clear.length ? clear : all;
 	return routes.length ? routes.slice(0, 3) : [mockRoute(from, to)];
 }
 
 /** Share (0–1) of route `a` that runs within ~30 m of route `b`. */
-function overlap(a: Route, b: Route): number {
-	const step = Math.max(1, Math.floor(a.coordinates.length / 40));
-	const sample = a.coordinates.filter((_, i) => i % step === 0);
-	const near = sample.filter((p) => distanceToLine(p, b.coordinates) < 30);
-	return near.length / sample.length;
-}
+const overlap = (a: Route, b: Route) => lineOverlap(a.coordinates, b.coordinates);
 
 /** One route from the first provider that works: OneMap → OpenRouteService → mock. */
 async function bestRoute(from: Place, to: Place, fetch: typeof globalThis.fetch): Promise<Route> {
@@ -237,13 +267,33 @@ interface OrsFeature {
 	};
 }
 
+/** A small square (about 2 × `metres`) around a point, as a GeoJSON polygon ring. */
+function squareAround([lng, lat]: LngLat, metres: number): LngLat[] {
+	const dLat = metres / 111_320;
+	const dLng = metres / (111_320 * Math.cos((lat * Math.PI) / 180));
+	return [
+		[lng - dLng, lat - dLat],
+		[lng + dLng, lat - dLat],
+		[lng + dLng, lat + dLat],
+		[lng - dLng, lat + dLat],
+		[lng - dLng, lat - dLat]
+	];
+}
+
 async function openRouteService(
 	from: Place,
 	to: Place,
 	key: string,
 	fetch: typeof globalThis.fetch,
-	alternatives: boolean
+	alternatives: boolean,
+	avoid: LngLat[] = [],
+	fenceM = AVOID_M * 2
 ): Promise<Route[]> {
+	// Squares to route around. Never fence in the start or the destination: ORS
+	// then finds no route at all (a rider reporting a closure right where they stand).
+	const fences = avoid
+		.filter((p) => distance(p, from.coord) > fenceM + 10 && distance(p, to.coord) > fenceM + 10)
+		.map((p) => [squareAround(p, fenceM)]);
 	const res = await fetch(
 		'https://api.openrouteservice.org/v2/directions/cycling-regular/geojson',
 		{
@@ -255,6 +305,9 @@ async function openRouteService(
 				extra_info: ['waytype'],
 				...(alternatives && {
 					alternative_routes: { target_count: 3, share_factor: 0.6, weight_factor: 1.6 }
+				}),
+				...(fences.length && {
+					options: { avoid_polygons: { type: 'MultiPolygon', coordinates: fences } }
 				})
 			})
 		}
