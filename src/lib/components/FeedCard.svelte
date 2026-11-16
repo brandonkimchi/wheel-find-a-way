@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { Bookmark, CircleUser, Share } from '@lucide/svelte';
+	import { Bookmark, CircleUser, MessageSquare, Share, Star } from '@lucide/svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import { thumbPath, type SavedRoute } from '#lib/services/routes.ts';
 	import { shareRoute } from '#lib/services/share.ts';
@@ -30,6 +30,16 @@
 	</a>
 
 	<footer class="actions">
+		<a class="pill" href="{href}#reviews" aria-label="Rating, {route.rating_count ?? 0} ratings">
+			<Star size={18} />
+			{route.rating_count
+				? `${Number(route.rating_avg).toFixed(1)} (${route.rating_count})`
+				: 'Rate'}
+		</a>
+		<a class="pill" href="{href}#reviews" aria-label="{route.comment_count ?? 0} comments">
+			<MessageSquare size={18} />
+			{route.comment_count ?? 0}
+		</a>
 		<span class="spacer"></span>
 		{#if bookmarked !== null}
 			<button
@@ -87,6 +97,20 @@
 	}
 	.spacer {
 		flex: 1;
+	}
+	.pill {
+		height: 40px;
+		display: inline-flex;
+		align-items: center;
+		gap: var(--sp-1);
+		padding: 0 var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		color: inherit;
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		text-decoration: none;
 	}
 	.round {
 		width: 40px;

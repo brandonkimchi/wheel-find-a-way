@@ -24,6 +24,10 @@ export interface SavedRoute {
 	/** first point of the line (generated columns, supabase/06_route_start.sql) */
 	start_lng?: number;
 	start_lat?: number;
+	/** review summary, kept up to date by the database (supabase/07_reviews.sql) */
+	rating_avg?: number | null;
+	rating_count?: number;
+	comment_count?: number;
 	author: { username: string } | null;
 }
 

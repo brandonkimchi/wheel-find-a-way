@@ -38,7 +38,7 @@
 			icon: TriangleAlert,
 			onclick: () => goto(resolve('/profile/hazards'))
 		},
-		{ label: 'My reviews', icon: Star, onclick: soon },
+		{ label: 'My reviews', icon: Star, onclick: () => goto(resolve('/profile/reviews')) },
 		{ label: 'Settings', icon: Settings, onclick: soon }
 	];
 
