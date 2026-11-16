@@ -33,7 +33,11 @@
 		},
 		{ label: 'Saved routes', icon: Route, onclick: () => goto(resolve('/profile/saved')) },
 		{ label: 'Plan a route', icon: ClipboardList, onclick: () => goto(resolve('/map/plan')) },
-		{ label: 'Reported hazards', icon: TriangleAlert, onclick: soon },
+		{
+			label: 'Reported hazards',
+			icon: TriangleAlert,
+			onclick: () => goto(resolve('/profile/hazards'))
+		},
 		{ label: 'My reviews', icon: Star, onclick: soon },
 		{ label: 'Settings', icon: Settings, onclick: soon }
 	];

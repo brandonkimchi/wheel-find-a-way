@@ -1,0 +1,168 @@
+<script lang="ts">
+	// Reported hazards — your reports, whether they're still on the map, and what others said.
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { ChevronLeft, Trash2 } from '@lucide/svelte';
+	import { deleteHazard, HAZARD_KINDS, myHazards, type Hazard } from '#lib/services/hazards.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { toast } from '#lib/stores/toast.svelte.ts';
+	import { supabase } from '#lib/supabase.ts';
+
+	let list = $state<Hazard[] | null>(null);
+	let failed = $state(false);
+
+	$effect(() => {
+		if (supabase && auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
+	});
+
+	$effect(() => {
+		if (!auth.user) return;
+		myHazards()
+			.then((r) => (list = r))
+			.catch((e) => {
+				console.error('Reports failed to load:', e);
+				failed = true;
+			});
+	});
+
+	const kindOf = (h: Hazard) => HAZARD_KINDS.find((k) => k.kind === h.kind) ?? HAZARD_KINDS[0];
+	const when = (iso: string) =>
+		new Date(iso).toLocaleString('en-SG', {
+			day: 'numeric',
+			month: 'short',
+			hour: 'numeric',
+			minute: '2-digit'
+		});
+
+	async function remove(h: Hazard) {
+		if (!confirm('Delete this report?')) return;
+		try {
+			await deleteHazard(h.id);
+			list = list?.filter((x) => x.id !== h.id) ?? null;
+		} catch (e) {
+			console.error('Delete failed:', e);
+			toast.show('Could not delete the report');
+		}
+	}
+</script>
+
+<div class="page">
+	<div class="top">
+		<button type="button" class="icon" aria-label="Back" onclick={() => goto(resolve('/profile'))}>
+			<ChevronLeft size={26} />
+		</button>
+		<span>Report a hazard with the Report button on the map.</span>
+	</div>
+
+	<div class="list">
+		{#if failed}
+			<p class="empty">Couldn't load your reports. Try again.</p>
+		{:else if list && list.length === 0}
+			<p class="empty">You haven't reported any hazards yet.</p>
+		{:else if list}
+			<ul>
+				{#each list as h (h.id)}
+					{@const k = kindOf(h)}
+					<li>
+						<span class="kind"><k.icon size={22} /></span>
+						<div class="text">
+							<span class="name">{k.label}</span>
+							{#if h.description}<span class="desc">{h.description}</span>{/if}
+							<span class="meta">
+								{when(h.created_at)} ·
+								<span class:live={h.active}>{h.active ? 'On the map' : 'Cleared'}</span>
+								{#if h.yes_votes || h.no_votes}
+									· {h.yes_votes} still there, {h.no_votes} gone
+								{/if}
+							</span>
+						</div>
+						<button type="button" class="icon" aria-label="Delete report" onclick={() => remove(h)}>
+							<Trash2 size={20} />
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
+</div>
+
+<style>
+	.page {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.top {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-1);
+		background: var(--surface);
+		border-bottom: 1px solid var(--border);
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+	}
+	.icon {
+		flex: none;
+		display: flex;
+		padding: var(--sp-1);
+		border: none;
+		background: none;
+		color: inherit;
+		cursor: pointer;
+	}
+	.list {
+		flex: 1;
+		overflow-y: auto;
+	}
+	ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		background: var(--surface);
+	}
+	li {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--sp-3);
+		padding: var(--sp-3) var(--sp-4);
+		border-bottom: 1px solid var(--border);
+	}
+	.kind {
+		flex: none;
+		width: 40px;
+		height: 40px;
+		display: grid;
+		place-items: center;
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+	}
+	.text {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.name {
+		font-weight: 700;
+	}
+	.desc {
+		font-size: var(--fs-sm);
+	}
+	.meta {
+		color: var(--text-muted);
+		font-size: var(--fs-xs);
+	}
+	.live {
+		color: var(--accent);
+		font-weight: 700;
+	}
+	.empty {
+		margin: var(--sp-6) auto;
+		max-width: 260px;
+		text-align: center;
+		color: var(--text-muted);
+	}
+</style>

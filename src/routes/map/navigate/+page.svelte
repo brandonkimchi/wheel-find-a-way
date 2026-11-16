@@ -29,7 +29,10 @@
 	import { searchPlaces } from '#lib/services/search.ts';
 	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
 	import { fetchBikeParking } from '#lib/services/bikeParking.ts';
-	import { formatDistance, formatDuration } from '#lib/geo.ts';
+	import { distance, formatDistance, formatDuration } from '#lib/geo.ts';
+	import { answerHazard, kindLabel, type Hazard } from '#lib/services/hazards.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { maneuverIcon } from '#lib/map/maneuverIcon.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
@@ -222,6 +225,48 @@
 	});
 	const currentStep = $derived(mapView.route?.steps[currentStepIndex] ?? null);
 
+	// ── "Is the hazard still there?" ─────────────────────────────────────────
+	/** ask about someone else's report once we're this close (metres) */
+	const ASK_WITHIN_M = 80;
+	let asking = $state<Hazard | null>(null);
+	let thanked = $state(false);
+	/** hazards already asked about this visit (answered or not) */
+	// plain Set on purpose: it's bookkeeping, nothing on screen depends on it
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	const asked = new Set<string>();
+
+	$effect(() => {
+		const p = location.position;
+		if (!mapView.navigating || !p || asking || thanked) return;
+		const near = hazards.list.find(
+			(h) =>
+				h.user_id !== auth.user?.id &&
+				!hazards.answered.has(h.id) &&
+				!asked.has(h.id) &&
+				distance(p, [h.lng, h.lat]) < ASK_WITHIN_M
+		);
+		if (near) {
+			asked.add(near.id);
+			asking = near;
+		}
+	});
+
+	async function answer(stillThere: boolean) {
+		const h = asking;
+		if (!h) return;
+		asking = null;
+		thanked = true;
+		setTimeout(() => (thanked = false), 2500);
+		hazards.markAnswered(h.id);
+		try {
+			await answerHazard(h.id, stillThere);
+			// "No" may take it off the map
+			if (!stillThere) hazards.refresh();
+		} catch (e) {
+			console.error('Answer failed:', e);
+		}
+	}
+
 	/** Begin the ride: nav mode, tilted follow-camera, big arrow marker. */
 	function startNavigation() {
 		if (!mapView.route) return;
@@ -294,6 +339,19 @@
 		mapView.clear();
 	});
 </script>
+
+{#if asking}
+	<div class="hazard-ask" role="alertdialog" aria-labelledby="ask-title">
+		<p id="ask-title">Is the {kindLabel(asking.kind).toLowerCase()} still there?</p>
+		{#if asking.description}<p class="ask-desc">{asking.description}</p>{/if}
+		<div class="ask-buttons">
+			<button type="button" onclick={() => answer(true)}>Yes</button>
+			<button type="button" onclick={() => answer(false)}>No</button>
+		</div>
+	</div>
+{:else if thanked}
+	<div class="hazard-ask" role="status"><p>Thank you for reporting</p></div>
+{/if}
 
 <Panel>
 	{#if mapView.navigating && mapView.route}
@@ -541,6 +599,49 @@
 	.empty {
 		padding: var(--sp-3) 0;
 		color: var(--text-muted);
+	}
+
+	/* ── "Is the hazard still there?" card over the map ─────────────── */
+	.hazard-ask {
+		position: absolute;
+		top: var(--sp-3);
+		left: var(--sp-3);
+		right: var(--sp-3);
+		z-index: 25;
+		padding: var(--sp-3) var(--sp-4);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius);
+		background: var(--surface);
+		box-shadow: var(--shadow);
+		text-align: center;
+	}
+	.hazard-ask p {
+		margin: 0;
+		font-weight: 800;
+	}
+	.hazard-ask .ask-desc {
+		margin-top: var(--sp-1);
+		font-weight: 400;
+		font-size: var(--fs-sm);
+		color: var(--text-muted);
+	}
+	.ask-buttons {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--sp-3);
+		margin-top: var(--sp-3);
+	}
+	.ask-buttons button {
+		min-height: 44px;
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.ask-buttons button:active {
+		background: var(--border-strong);
+		color: var(--surface);
 	}
 
 	/* ── Settings + Route Selection ─────────────────────────────────── */
