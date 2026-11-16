@@ -456,6 +456,37 @@
 		});
 	});
 
+	// ── Location status notice ────────────────────────────────────────────
+	// Explain why there's no "you are here" marker, instead of failing silently.
+	// "Searching" only shows if the first fix is slow, so a quick fix shows nothing.
+	let slowFix = $state(false);
+	$effect(() => {
+		if (location.status !== 'searching') {
+			slowFix = false;
+			return;
+		}
+		const t = setTimeout(() => (slowFix = true), 5000);
+		return () => clearTimeout(t);
+	});
+	const GPS_HINTS: Record<string, string> = {
+		denied:
+			'Location is blocked. Allow location for this site in your browser settings, then tap Retry.',
+		unavailable: "Can't get your location. Check that Location is turned on, then tap Retry.",
+		insecure:
+			'Location only works on https:// pages. Open the app through its Vercel link, not a local IP address.',
+		unsupported: "This browser can't share your location."
+	};
+	const gpsHint = $derived(
+		location.mode !== 'gps'
+			? null
+			: location.status === 'searching'
+				? slowFix
+					? 'Finding your location… Being outdoors helps.'
+					: null
+				: (GPS_HINTS[location.status] ?? null)
+	);
+	const canRetry = $derived(location.status === 'denied' || location.status === 'unavailable');
+
 	// ── Reported hazards ──────────────────────────────────────────────────
 	function loadHazards() {
 		if (!map || map.getZoom() < 11) return;
@@ -592,6 +623,15 @@
 	{#if overlay}
 		<div class="overlay-layer" aria-hidden="true">
 			{@render overlay()}
+		</div>
+	{/if}
+
+	{#if gpsHint}
+		<div class="gps-hint" role="status">
+			<span>{gpsHint}</span>
+			{#if canRetry}
+				<button type="button" onclick={() => location.startGps()}>Retry</button>
+			{/if}
 		</div>
 	{/if}
 
@@ -758,6 +798,38 @@
 		opacity: 0;
 		transform: translateY(8px);
 		pointer-events: none;
+	}
+	/* why there's no "you are here" marker, top-left so it clears the compass */
+	.gps-hint {
+		position: absolute;
+		top: var(--sp-3);
+		left: var(--sp-3);
+		right: calc(var(--tap) + var(--sp-3) * 2);
+		z-index: 6;
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		padding: var(--sp-2) var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		box-shadow: var(--shadow-sm);
+		font-size: var(--fs-xs);
+		font-weight: 600;
+	}
+	.gps-hint span {
+		flex: 1;
+	}
+	.gps-hint button {
+		flex: none;
+		min-height: 32px;
+		padding: 0 var(--sp-3);
+		border: none;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-weight: 700;
+		cursor: pointer;
 	}
 	.ctrl {
 		width: var(--tap);

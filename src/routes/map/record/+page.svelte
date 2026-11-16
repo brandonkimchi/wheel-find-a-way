@@ -35,9 +35,12 @@
 		clearInterval(timer);
 		// If we fell back to mock mode, hand control back to real GPS so the
 		// persistent map keeps tracking. If GPS was already running, leave it.
-		if (location.mode === 'mock') location.startGps();
+		const demo = location.mode === 'mock';
+		if (demo) location.startGps();
 		const ride = { coordinates: trail, metres, seconds: elapsed };
 		trail = [];
+		// a demo ride isn't real riding: don't add it to your rides or km
+		if (demo) return toast.show('Demo ride finished (not saved)');
 		await saveRide(ride);
 	}
 
@@ -66,9 +69,10 @@
 		}
 	}
 
-	// No GPS (e.g. on a laptop, or permission denied)? Fall back to a demo ride so the screen still works.
+	// GPS blocked or off (e.g. on a laptop, or permission denied)? Fall back to a demo
+	// ride so the screen still works. A slow first fix is not a reason: keep waiting.
 	$effect(() => {
-		if (recording && location.mode === 'gps' && location.error) {
+		if (recording && location.mode === 'gps' && location.blocked) {
 			const demo = mockRoute(DEFAULT_ORIGIN, {
 				name: 'demo',
 				coord: [DEFAULT_ORIGIN.coord[0] - 0.012, DEFAULT_ORIGIN.coord[1] + 0.009]
