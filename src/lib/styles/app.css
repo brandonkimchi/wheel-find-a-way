@@ -12,7 +12,8 @@ body {
 	height: 100%;
 	overflow: hidden;
 	overscroll-behavior: none; /* no pull-to-refresh while riding */
-	background: #cfd6d1;
+	/* white like the header/tab bar, so any uncovered edge on a phone blends in */
+	background: var(--surface);
 	color: var(--text);
 	font-family: var(--font);
 	font-size: var(--fs-md);
@@ -35,8 +36,8 @@ button {
  */
 .app {
 	position: relative;
+	/* phones and tablets: always the full screen, whatever Safari's page zoom is */
 	width: 100%;
-	max-width: var(--app-max-w);
 	height: 100dvh;
 	margin: 0 auto;
 	overflow: hidden;
@@ -46,10 +47,23 @@ button {
 	flex-direction: column;
 }
 
-@media (min-width: 600px) {
+/*
+ * Laptops/desktops only (a mouse, not a touch screen): show the app at phone width,
+ * and on wide screens inside a phone-shaped frame. Checking for a mouse matters: on
+ * an iPhone with Safari's Page Zoom below 100% the screen counts as wider than a phone,
+ * and capping the width there left grey bars around the app.
+ */
+@media (hover: hover) and (pointer: fine) {
+	.app {
+		max-width: var(--app-max-w);
+	}
+}
+
+@media (min-width: 600px) and (hover: hover) and (pointer: fine) {
 	body {
 		display: grid;
 		place-items: center;
+		background: #cfd6d1;
 	}
 
 	.app {
