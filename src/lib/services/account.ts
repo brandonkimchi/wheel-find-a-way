@@ -79,6 +79,19 @@ export async function setAvatar(file: File) {
 	await auth.loadProfile();
 }
 
+/**
+ * Delete your account and everything in it (supabase/10_launch_fixes.sql).
+ * Photo files are removed first, since storage isn't cleaned up by the database.
+ */
+export async function deleteAccount() {
+	const old = await myAvatarFiles();
+	if (old.length) await db().storage.from('avatars').remove(old);
+	const { error } = await db().rpc('delete_my_account');
+	if (error) throw error;
+	// the login no longer exists, so just forget it on this device
+	await db().auth.signOut({ scope: 'local' });
+}
+
 /** Go back to the default icon. */
 export async function removeAvatar() {
 	const old = await myAvatarFiles();

@@ -4,7 +4,14 @@
 	import { resolve } from '$app/paths';
 	import { Camera, ChevronLeft, LogOut } from '@lucide/svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
-	import { removeAvatar, setAvatar, setUsername, USERNAME_RULE } from '#lib/services/account.ts';
+	import {
+		deleteAccount,
+		removeAvatar,
+		setAvatar,
+		setUsername,
+		USERNAME_RULE
+	} from '#lib/services/account.ts';
+	import { clearRecentPlaces } from '#lib/services/places.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
@@ -80,6 +87,37 @@
 	function setPref(key: 'showParking' | 'avoidRoads', on: boolean) {
 		navSettings[key] = on;
 		navSettings.save();
+	}
+
+	async function clearHistory() {
+		if (!confirm('Clear all your recent places? This can’t be undone.')) return;
+		try {
+			await clearRecentPlaces();
+			toast.show('Recent places cleared');
+		} catch (err) {
+			console.error('Clearing history failed:', err);
+			toast.show('Could not clear your recent places');
+		}
+	}
+
+	let deleting = $state(false);
+	async function removeAccount() {
+		if (
+			!confirm(
+				'Delete your account?\n\nThis permanently deletes your profile, photo, rides, planned routes, reviews, hazard reports, bookmarks, follows and history. It can’t be undone.'
+			)
+		)
+			return;
+		deleting = true;
+		try {
+			await deleteAccount();
+			toast.show('Your account was deleted');
+			await goto(resolve('/'), { replaceState: true });
+		} catch (err) {
+			console.error('Deleting account failed:', err);
+			toast.show('Could not delete your account');
+			deleting = false;
+		}
 	}
 
 	async function logOut() {
@@ -177,6 +215,26 @@
 				<button type="button" class="logout" onclick={logOut}>
 					<LogOut size={18} /> Log out
 				</button>
+			</section>
+
+			<section>
+				<h3>Your data</h3>
+				<div class="data-row">
+					<span>
+						Recent places
+						<small>Places you’ve navigated to, used for your Recent list.</small>
+					</span>
+					<button type="button" class="btn" onclick={clearHistory}>Clear</button>
+				</div>
+				<div class="data-row">
+					<span>
+						Delete account
+						<small>Permanently removes your account and everything you’ve added.</small>
+					</span>
+					<button type="button" class="btn danger" disabled={deleting} onclick={removeAccount}>
+						{deleting ? 'Deleting…' : 'Delete'}
+					</button>
+				</div>
 			</section>
 		</div>
 	{/if}
@@ -321,6 +379,27 @@
 	.setting input:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
+	}
+	.data-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--sp-3);
+		padding: var(--sp-2) 0;
+		font-weight: 600;
+	}
+	.data-row + .data-row {
+		border-top: 1px solid var(--border);
+	}
+	.data-row small {
+		display: block;
+		font-weight: 400;
+		font-size: var(--fs-xs);
+		color: var(--text-muted);
+	}
+	.btn.danger {
+		border-color: var(--danger);
+		color: var(--danger);
 	}
 	.email {
 		margin: 0 0 var(--sp-3);
