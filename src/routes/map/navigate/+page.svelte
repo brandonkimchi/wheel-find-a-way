@@ -28,7 +28,12 @@
 	import RecentItem from '#lib/components/RecentItem.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import { PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
-	import { byFewestRoads, fetchRoute, fetchRouteOptions } from '#lib/services/routing.ts';
+	import {
+		byFewestRoads,
+		fetchRoute,
+		fetchRouteOptions,
+		routingError
+	} from '#lib/services/routing.ts';
 	import { searchPlaces } from '#lib/services/search.ts';
 	import {
 		popularSpots,
@@ -185,6 +190,7 @@
 			offered = await fetchRouteOptions(from, dest);
 			if (!offered.length) throw new Error('No routes returned');
 			if (offered[0].source === 'mock') {
+				// only reachable on a dev machine: the live site refuses demo routes
 				toast.show('Showing a demo route (live routing unavailable)');
 			}
 			// remember it for Recent (and, in total, Popular Spots)
@@ -229,7 +235,7 @@
 			await loadParking(dest);
 		} catch (e) {
 			console.error('Routing failed:', e);
-			toast.show('Could not plan a route — please try again');
+			toast.show(routingError(e, 'Could not plan a route — please try again'));
 			destination = null;
 		} finally {
 			planning = false;
@@ -316,7 +322,7 @@
 			toast.show(`Routing to ${spot.description}`);
 		} catch (e) {
 			console.error('Re-route failed:', e);
-			toast.show('Could not route to that spot');
+			toast.show(routingError(e, 'Could not route to that spot'));
 		} finally {
 			planning = false;
 		}
@@ -555,7 +561,7 @@
 			toast.show(`Rerouted · ${formatDistance(detour.distance)} to ${route.to.name}`, 3000);
 		} catch (e) {
 			console.error('Bypass failed:', e);
-			toast.show('Could not find a way around — try again');
+			toast.show(routingError(e, 'Could not find a way around — try again'));
 		} finally {
 			bypassing = false;
 		}
