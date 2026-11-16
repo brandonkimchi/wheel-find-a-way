@@ -15,7 +15,45 @@
 	} from '@lucide/svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
+	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
+
+	// ── Hidden developer switch ──────────────────────────────────────────
+	// Tapping the profile photo 5 times in a row (dev builds only) shows or hides
+	// the Developer section in Settings. A single tap still opens Settings; it
+	// just waits a beat to see whether more taps are coming.
+	const DEV = import.meta.env.DEV;
+	const UNLOCK_TAPS = 5;
+	/** taps closer together than this (ms) count as one run */
+	const TAP_GAP_MS = 600;
+	let taps = 0;
+	let tapTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function photoTap() {
+		clearTimeout(tapTimer);
+		taps = DEV ? taps + 1 : UNLOCK_TAPS + 1; // production: never counts
+		if (taps === UNLOCK_TAPS) {
+			taps = 0;
+			navSettings.devUnlocked = !navSettings.devUnlocked;
+			navSettings.save();
+			toast.show(
+				navSettings.devUnlocked
+					? 'Developer options unlocked — see Settings'
+					: 'Developer options hidden',
+				3000
+			);
+			goto(resolve('/profile/settings'));
+			return;
+		}
+		if (DEV && taps >= 3)
+			toast.show(`${UNLOCK_TAPS - taps} more to toggle developer options`, 1200);
+		// No further tap within the gap → it was an ordinary tap: open Settings.
+		tapTimer = setTimeout(() => {
+			taps = 0;
+			goto(resolve('/profile/settings'));
+		}, TAP_GAP_MS);
+	}
 
 	// Not signed in → send to the login screen.
 	$effect(() => {
@@ -51,9 +89,9 @@
 {:else if auth.user}
 	<div class="profile">
 		<header class="me">
-			<a href={resolve('/profile/settings')} class="photo" aria-label="Change profile photo">
+			<button type="button" class="photo" aria-label="Change profile photo" onclick={photoTap}>
 				<Avatar url={auth.profile?.avatar_url} size={84} stroke={1.2} />
-			</a>
+			</button>
 			<div>
 				<h2>{auth.profile?.username ?? '…'}</h2>
 				<p class="km"><Bike size={18} /> {km} km</p>
@@ -110,7 +148,11 @@
 	}
 	.photo {
 		display: flex;
+		padding: 0;
+		border: none;
+		background: none;
 		color: inherit;
+		cursor: pointer;
 	}
 	.me h2 {
 		margin: 0;

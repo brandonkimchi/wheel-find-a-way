@@ -1,4 +1,4 @@
-import type { Place, Route } from '#lib/types.ts';
+import type { LngLat, Place, Route } from '#lib/types.ts';
 
 async function post<T>(body: object): Promise<T> {
 	const res = await fetch('/api/route', {
@@ -15,9 +15,12 @@ export function fetchRoute(from: Place, to: Place): Promise<Route> {
 	return post({ from, to });
 }
 
-/** Up to 3 different routes to choose from (often just 1 for short trips). */
-export function fetchRouteOptions(from: Place, to: Place): Promise<Route[]> {
-	return post({ from, to, alternatives: true });
+/**
+ * Up to 3 different routes to choose from (often just 1 for short trips).
+ * `avoid` lists spots (e.g. a reported closure) the routes should steer clear of.
+ */
+export function fetchRouteOptions(from: Place, to: Place, avoid: LngLat[] = []): Promise<Route[]> {
+	return post({ from, to, alternatives: true, avoid });
 }
 
 /** Order routes by least riding on roads, unknowns last; ties keep the original order. */

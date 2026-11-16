@@ -77,6 +77,11 @@
 		overlay
 	}: Props = $props();
 	let reportOpen = $state(false);
+	// A simulated rider stands still while the report sheet is open.
+	$effect(() => {
+		if (reportOpen) location.hold('report');
+		else location.release('report');
+	});
 
 	// The compass/recenter/Report controls float just above the bottom panel at
 	// its collapsed/default heights, and hide once the panel is swiped to full.
@@ -247,6 +252,10 @@
 			mapReady = true;
 			loadHazards();
 		});
+
+		// Keep hazards current as the view moves; the store skips reloads while the
+		// view stays inside the last box it fetched, so this is cheap during a ride.
+		map.on('moveend', loadHazards);
 
 		map.on('error', (e: ErrorEvent) => {
 			console.error('MapLibre error:', e);

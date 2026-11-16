@@ -4,7 +4,12 @@
 	import { X } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { HAZARD_KINDS, reportHazard, type HazardKind } from '#lib/services/hazards.ts';
+	import {
+		deleteHazard,
+		HAZARD_KINDS,
+		reportHazard,
+		type HazardKind
+	} from '#lib/services/hazards.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
@@ -45,15 +50,47 @@
 		if (!kind || !where) return toast.show('Waiting for your location…');
 		sending = true;
 		try {
-			await reportHazard(kind, description, where);
-			toast.show('Thanks! Other riders will see this.');
+			// close() clears the form, so keep what was sent before calling it
+			const sentKind = kind;
+			const sentDescription = description.trim();
+			const id = await reportHazard(sentKind, sentDescription, where);
+			const now = new Date().toISOString();
 			close();
-			hazards.refresh();
+			hazards.reported({
+				id,
+				user_id: auth.user?.id ?? '',
+				kind: sentKind,
+				description: sentDescription,
+				lng: where[0],
+				lat: where[1],
+				created_at: now,
+				yes_votes: 0,
+				no_votes: 0,
+				last_seen_at: now,
+				active: true
+			});
+			// Wrong type or wrong spot? One tap takes it back before anyone acts on it.
+			toast.show('Reported. Other riders will see this.', 8000, {
+				label: 'Undo',
+				onclick: () => undo(id)
+			});
 		} catch (e) {
 			console.error('Report failed:', e);
 			toast.show('Could not send the report');
 		} finally {
 			sending = false;
+		}
+	}
+
+	/** Take back a report you just sent. */
+	async function undo(id: string) {
+		try {
+			await deleteHazard(id);
+			hazards.withdrawn(id);
+			toast.show('Report removed');
+		} catch (e) {
+			console.error('Undo failed:', e);
+			toast.show('Could not remove the report — delete it under Profile → Reported hazards', 4000);
 		}
 	}
 </script>

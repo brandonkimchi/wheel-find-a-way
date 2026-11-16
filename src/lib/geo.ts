@@ -155,3 +155,37 @@ export function distanceToLine(p: LngLat, line: LngLat[]): number {
 	}
 	return best;
 }
+
+/**
+ * The point `metres` further along `line` from the vertex nearest `p` (or the
+ * line's end). Used to push an avoid zone ahead of a rider standing right on it.
+ */
+export function pointAhead(line: LngLat[], p: LngLat, metres: number): LngLat {
+	if (line.length < 2) return p;
+	const cum = cumulative(line);
+	const start = nearestIndex(line, p);
+	const target = cum[start] + metres;
+	for (let i = start; i < line.length - 1; i++) {
+		if (cum[i + 1] >= target) {
+			const segLen = cum[i + 1] - cum[i] || 1;
+			return lerp(line[i], line[i + 1], (target - cum[i]) / segLen);
+		}
+	}
+	return line[line.length - 1];
+}
+
+/**
+ * Share (0–1) of line `a` that runs within `metres` of line `b`, from ~40 sample
+ * points. Used to drop route options that are near-copies of one another.
+ */
+export function lineOverlap(a: LngLat[], b: LngLat[], metres = 30): number {
+	if (a.length === 0 || b.length < 2) return 0;
+	const step = Math.max(1, Math.floor(a.length / 40));
+	let sampled = 0;
+	let near = 0;
+	for (let i = 0; i < a.length; i += step) {
+		sampled++;
+		if (distanceToLine(a[i], b) < metres) near++;
+	}
+	return near / sampled;
+}
