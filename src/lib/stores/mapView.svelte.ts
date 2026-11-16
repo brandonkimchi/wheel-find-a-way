@@ -67,6 +67,37 @@ class MapViewStore {
 		this.progressIndex = 0;
 	}
 
+	// ── Route choice ─────────────────────────────────────────────────────────
+	/**
+	 * Other routes to the same destination, drawn greyed out with numbered pins
+	 * while the rider picks one. Empty once a route is confirmed.
+	 */
+	alternatives = $state<Route[]>([]);
+
+	/** Index in `alternatives` of the route currently shown as `route`. */
+	alternativeIndex = $state(0);
+
+	/** Offer several routes; the first one is selected. */
+	setAlternatives(routes: Route[]) {
+		this.alternatives = routes;
+		this.alternativeIndex = 0;
+		if (routes[0]) this.setRoute(routes[0], true);
+	}
+
+	/** Pick one of the offered routes (keeps the current zoom). */
+	chooseAlternative(index: number) {
+		const r = this.alternatives[index];
+		if (!r) return;
+		this.alternativeIndex = index;
+		this.route = r;
+	}
+
+	/** Keep the chosen route and stop showing the others. */
+	confirmAlternative() {
+		this.alternatives = [];
+		this.alternativeIndex = 0;
+	}
+
 	/** Bike-parking spots to drop as markers. */
 	parking = $state<BikeParking[]>([]);
 
@@ -84,6 +115,8 @@ class MapViewStore {
 	/** Clear everything the Navigate flow put on the map. */
 	clear() {
 		this.route = null;
+		this.alternatives = [];
+		this.alternativeIndex = 0;
 		this.parking = [];
 		this.selectedParking = null;
 		this.navigating = false;

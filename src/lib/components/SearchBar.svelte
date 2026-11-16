@@ -7,9 +7,11 @@
 		value?: string;
 		onback: () => void;
 		onsubmit?: (value: string) => void;
+		/** gear button; without it the button says "coming soon" */
+		onsettings?: () => void;
 	}
 
-	let { placeholder, value = $bindable(''), onback, onsubmit }: Props = $props();
+	let { placeholder, value = $bindable(''), onback, onsubmit, onsettings }: Props = $props();
 </script>
 
 <!-- ‹  [ 🔍 Where to? ]  ⚙  — the top row of sketches 2A and 2B -->
@@ -32,7 +34,7 @@
 		class="icon-btn"
 		type="button"
 		aria-label="Settings"
-		onclick={() => toast.show('Ride preferences coming soon')}
+		onclick={() => (onsettings ? onsettings() : toast.show('Ride preferences coming soon'))}
 	>
 		<Settings size={24} />
 	</button>

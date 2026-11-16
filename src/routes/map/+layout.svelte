@@ -24,5 +24,8 @@
 	parking={mapView.parking}
 	selectedParking={mapView.selectedParking}
 	onParkingSelect={(i) => (mapView.selectedParking = i)}
+	alternatives={mapView.alternatives}
+	alternativeIndex={mapView.alternativeIndex}
+	onAlternativeSelect={(i) => mapView.chooseAlternative(i)}
 />
 {@render children()}
