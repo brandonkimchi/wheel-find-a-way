@@ -5,12 +5,15 @@
 	import { ChevronLeft, Trash2 } from '@lucide/svelte';
 	import StarRating from '#lib/components/StarRating.svelte';
 	import { deleteReview, myReviews, type MyReview } from '#lib/services/reviews.ts';
+	import LoadError from '#lib/components/LoadError.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
 
 	let list = $state<MyReview[] | null>(null);
 	let failed = $state(false);
+	/** bumped by "Try again" to load again */
+	let attempt = $state(0);
 
 	$effect(() => {
 		if (supabase && auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
@@ -18,6 +21,8 @@
 
 	$effect(() => {
 		if (!auth.user) return;
+		void attempt; // reload on "Try again"
+		failed = false;
 		myReviews()
 			.then((r) => (list = r))
 			.catch((e) => {
@@ -51,7 +56,7 @@
 
 	<div class="list">
 		{#if failed}
-			<p class="empty">Couldn't load your reviews. Try again.</p>
+			<LoadError message="Couldn't load your reviews." onretry={() => attempt++} />
 		{:else if list && list.length === 0}
 			<p class="empty">You haven't reviewed any routes yet.</p>
 		{:else if list}

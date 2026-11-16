@@ -13,6 +13,8 @@ export interface SavedRoute {
 	user_id: string;
 	kind: RouteKind;
 	name: string;
+	/** the owner's notes about the route, '' if none (supabase/12_route_details.sql) */
+	description?: string;
 	waypoints: Place[];
 	coordinates: LngLat[];
 	steps: RouteStep[];
@@ -123,6 +125,16 @@ export async function createRoute(route: NewRoute): Promise<string> {
 	const { data, error } = await db().from('routes').insert(route).select('id').single();
 	if (error) throw error;
 	return data.id as string;
+}
+
+/** Longest name and description the database accepts (02_routes.sql, 12_route_details.sql). */
+export const NAME_MAX = 120;
+export const DESCRIPTION_MAX = 500;
+
+/** Rename your route and change its description. */
+export async function updateRouteDetails(id: string, name: string, description: string) {
+	const { error } = await db().from('routes').update({ name, description }).eq('id', id);
+	if (error) throw error;
 }
 
 export async function setPublic(id: string, isPublic: boolean) {

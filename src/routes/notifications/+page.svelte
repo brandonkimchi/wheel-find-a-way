@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronLeft } from '@lucide/svelte';
+	import LoadError from '#lib/components/LoadError.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import StarRating from '#lib/components/StarRating.svelte';
 	import {
@@ -19,6 +20,8 @@
 	/** anything newer than this is highlighted as new */
 	let lastSeen = $state('');
 	let failed = $state(false);
+	/** bumped by "Try again" to load again */
+	let attempt = $state(0);
 
 	$effect(() => {
 		if (supabase && auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
@@ -26,6 +29,9 @@
 
 	$effect(() => {
 		if (!auth.user) return;
+		void attempt; // reload on "Try again"
+		failed = false;
+		list = null;
 		Promise.all([listNotifications(), seenAt()])
 			.then(async ([items, seen]) => {
 				list = items;
@@ -66,7 +72,7 @@
 
 	<div class="list">
 		{#if failed}
-			<p class="empty">Couldn't load notifications. Try again.</p>
+			<LoadError message="Couldn't load notifications." onretry={() => attempt++} />
 		{:else if list === null}
 			<p class="empty">Loading…</p>
 		{:else if list.length === 0}

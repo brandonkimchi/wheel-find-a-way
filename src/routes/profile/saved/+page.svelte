@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Plus } from '@lucide/svelte';
+	import LoadError from '#lib/components/LoadError.svelte';
 	import PillTabs from '#lib/components/PillTabs.svelte';
 	import RouteListItem from '#lib/components/RouteListItem.svelte';
 	import { listBookmarked, listMine, type SavedRoute } from '#lib/services/routes.ts';
@@ -24,6 +25,8 @@
 	let tab = $state<Tab>('community');
 	let routes = $state<SavedRoute[] | null>(null);
 	let failed = $state(false);
+	/** bumped by "Try again" to load again */
+	let attempt = $state(0);
 
 	$effect(() => {
 		if (supabase && auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
@@ -31,6 +34,7 @@
 
 	$effect(() => {
 		if (!auth.user) return;
+		void attempt; // reload on "Try again"
 		const current = tab;
 		routes = null;
 		failed = false;
@@ -54,7 +58,7 @@
 		{/if}
 
 		{#if failed}
-			<p class="empty">Couldn't load your routes. Try again.</p>
+			<LoadError message="Couldn't load your routes." onretry={() => attempt++} />
 		{:else if routes && routes.length === 0}
 			<p class="empty">{EMPTY[tab]}</p>
 		{:else if routes}

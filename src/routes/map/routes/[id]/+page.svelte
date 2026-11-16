@@ -10,20 +10,25 @@
 		ChevronLeft,
 		MapPin,
 		MessageSquare,
+		Pencil,
 		Share,
 		Star,
 		Trash2
 	} from '@lucide/svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import Button from '#lib/components/Button.svelte';
+	import LoadError from '#lib/components/LoadError.svelte';
 	import RouteReviews from '#lib/components/RouteReviews.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import {
 		deleteRoute,
+		DESCRIPTION_MAX,
 		getRoute,
+		NAME_MAX,
 		setPublic,
 		toMapRoute,
+		updateRouteDetails,
 		type SavedRoute
 	} from '#lib/services/routes.ts';
 	import { shareRoute } from '#lib/services/share.ts';
@@ -34,13 +39,23 @@
 
 	let route = $state<SavedRoute | null>(null);
 	let missing = $state(false);
+	/** couldn't load it (network etc.), as opposed to it not existing */
+	let failed = $state(false);
+	let attempt = $state(0);
 	let busy = $state(false);
+	/** the rename / description form is open */
+	let editing = $state(false);
+	let draftName = $state('');
+	let draftDescription = $state('');
 
 	const mine = $derived(route?.user_id === auth.user?.id);
 
 	$effect(() => {
 		const id = page.params.id;
 		if (!auth.user || !id) return;
+		void attempt; // reload on "Try again"
+		failed = false;
+		missing = false;
 		bookmarks.load();
 		getRoute(id)
 			.then((r) => {
@@ -49,7 +64,9 @@
 			})
 			.catch((e) => {
 				console.error('Route failed to load:', e);
-				missing = true;
+				// no row (deleted / not shared) or a malformed id in the link
+				if (e?.code === 'PGRST116' || e?.code === '22P02') missing = true;
+				else failed = true;
 			});
 	});
 
@@ -105,6 +122,26 @@
 		goto(`${resolve('/map/navigate')}?route=${route!.id}`);
 	}
 
+	function startEdit() {
+		draftName = route!.name;
+		draftDescription = route!.description ?? '';
+		editing = true;
+	}
+
+	const saveEdit = (e: SubmitEvent) => {
+		e.preventDefault();
+		const name = draftName.trim();
+		const description = draftDescription.trim();
+		if (!name) return toast.show('Give the route a name');
+		run(async () => {
+			await updateRouteDetails(route!.id, name, description);
+			route!.name = name;
+			route!.description = description;
+			editing = false;
+			toast.show('Route updated');
+		}, 'Could not save changes');
+	};
+
 	const remove = () => {
 		if (!confirm(`Delete “${route!.name}”?`)) return;
 		run(async () => {
@@ -133,6 +170,8 @@
 
 	{#if missing}
 		<p class="note">This route doesn't exist or isn't shared.</p>
+	{:else if failed}
+		<LoadError message="Couldn't load this route." onretry={() => attempt++} />
 	{:else if !route}
 		<p class="note">Loading…</p>
 	{:else}
@@ -180,6 +219,16 @@
 			{#if mine}
 				<button
 					type="button"
+					class="round"
+					class:on={editing}
+					aria-label="Edit name and description"
+					aria-pressed={editing}
+					onclick={() => (editing ? (editing = false) : startEdit())}
+				>
+					<Pencil size={20} />
+				</button>
+				<button
+					type="button"
 					class="round danger"
 					aria-label="Delete route"
 					disabled={busy}
@@ -189,6 +238,32 @@
 				</button>
 			{/if}
 		</div>
+
+		{#if editing}
+			<form class="edit" onsubmit={saveEdit}>
+				<label>
+					<span>Name</span>
+					<input bind:value={draftName} maxlength={NAME_MAX} required autocomplete="off" />
+				</label>
+				<label>
+					<span>Description <small>(optional)</small></span>
+					<textarea
+						bind:value={draftDescription}
+						maxlength={DESCRIPTION_MAX}
+						rows="3"
+						placeholder="What's it like? Shade, slopes, good stops…"></textarea>
+					<small class="count">{draftDescription.length}/{DESCRIPTION_MAX}</small>
+				</label>
+				<div class="edit-actions">
+					<Button variant="secondary" onclick={() => (editing = false)} disabled={busy}>
+						Cancel
+					</Button>
+					<Button type="submit" disabled={busy}>Save</Button>
+				</div>
+			</form>
+		{:else if route.description}
+			<p class="description">{route.description}</p>
+		{/if}
 
 		<div class="stats">
 			<span><Bike size={22} /> {formatDuration(route.duration_s)}</span>
@@ -294,6 +369,49 @@
 	}
 	.round.danger {
 		color: var(--danger);
+	}
+	.edit {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-3);
+		margin-top: var(--sp-4);
+	}
+	.edit label {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-1);
+		font-weight: 600;
+		font-size: var(--fs-sm);
+	}
+	.edit small {
+		color: var(--text-muted);
+		font-weight: 500;
+	}
+	.edit .count {
+		align-self: flex-end;
+	}
+	.edit input,
+	.edit textarea {
+		padding: var(--sp-2) var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		color: var(--text);
+		font: inherit;
+		font-weight: 400;
+		/* 16px stops iOS zooming in on focus */
+		font-size: 16px;
+		resize: vertical;
+	}
+	.edit-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--sp-2);
+	}
+	.description {
+		margin: var(--sp-4) 0 0;
+		white-space: pre-line;
+		overflow-wrap: anywhere;
 	}
 	.stats {
 		display: flex;
