@@ -43,14 +43,19 @@ button {
 	 */
 	position: fixed;
 	inset: 0;
-	/* home-screen apps on iOS can report a viewport shorter than the screen; app.html
-	   measures the shortfall and this stretches the app down to the real bottom edge */
-	bottom: calc(-1 * var(--viewport-shortfall, 0px));
 	overflow: hidden;
 	background: var(--bg);
 	/* header / screen / tab bar */
 	display: flex;
 	flex-direction: column;
+}
+
+/*
+ * iOS home-screen app whose page already stops above the home indicator (see
+ * app.html): that strip is reserved by iOS, so the tab bar needs no padding of its own.
+ */
+html[data-short-viewport] {
+	--safe-bottom: 0px;
 }
 
 /*

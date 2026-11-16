@@ -16,10 +16,11 @@
 		<!-- iOS ignores SVG here: it needs a square PNG (it rounds the corners itself) -->
 		<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 		<script>
-			// iOS home-screen apps can report a viewport shorter than the physical
-			// screen, leaving an empty strip under the tab bar. Measure the shortfall
-			// and let app.css stretch the app to the real bottom edge. Browsers in a
-			// normal tab (and desktops) are left alone.
+			// iOS home-screen apps can end the page above the home-indicator strip
+			// (the web view is shorter than the screen, and iOS won't draw fixed
+			// content below that line). When that happens the strip is already
+			// reserved, so app.css drops the tab bar's own bottom padding instead
+			// of adding a second one. Normal Safari tabs and desktops are left alone.
 			(function () {
 				var standalone =
 					navigator.standalone === true ||
@@ -31,11 +32,7 @@
 						? Math.max(screen.width, screen.height)
 						: Math.min(screen.width, screen.height);
 					var gap = screenH - innerHeight;
-					// only small, plausible gaps (a status bar's worth), never a big jump
-					document.documentElement.style.setProperty(
-						'--viewport-shortfall',
-						(gap > 0 && gap <= 80 ? gap : 0) + 'px'
-					);
+					document.documentElement.toggleAttribute('data-short-viewport', gap > 0 && gap <= 80);
 				}
 				fit();
 				addEventListener('resize', fit);
