@@ -1,4 +1,5 @@
 import type { User } from '@supabase/supabase-js';
+import { location } from '#lib/stores/location.svelte.ts';
 import { supabase } from '#lib/supabase.ts';
 
 /** A row of the `profiles` table (see supabase/schema.sql). */
@@ -17,8 +18,10 @@ class AuthState {
 	ready = $state(!supabase);
 
 	constructor() {
-		supabase?.auth.onAuthStateChange((_event, session) => {
+		supabase?.auth.onAuthStateChange((event, session) => {
 			this.user = session?.user ?? null;
+			// the next person on this phone shouldn't see where you last were
+			if (event === 'SIGNED_OUT') location.forgetLast();
 			this.ready = true;
 			// Supabase warns against awaiting its own calls inside this callback.
 			setTimeout(() => this.loadProfile(), 0);

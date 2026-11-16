@@ -11,7 +11,6 @@
 	import RecentItem from '#lib/components/RecentItem.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
 	import { distance, formatDistance, formatDuration } from '#lib/geo.ts';
-	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import {
 		listBookmarked,
 		listNearby,
@@ -37,7 +36,7 @@
 	let loading = $state(false);
 
 	const selected = $derived(routes[mapView.alternativeIndex] ?? null);
-	const here = $derived(location.position ?? DEFAULT_ORIGIN.coord);
+	const here = $derived(location.best);
 
 	$effect(() => {
 		if (!auth.user) return;
@@ -221,7 +220,7 @@
 	}
 	/* selected = the hatched row in the sketch */
 	.route.selected {
-		background: repeating-linear-gradient(-55deg, var(--accent-soft) 0 6px, #c9ecd9 6px 9px);
+		background: repeating-linear-gradient(-55deg, var(--accent-soft) 0 6px, #cddffd 6px 9px);
 		border-color: var(--accent);
 	}
 	.num {

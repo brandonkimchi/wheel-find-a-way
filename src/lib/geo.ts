@@ -133,3 +133,25 @@ export function formatDuration(s: number): string {
 	if (min < 60) return `${min} min`;
 	return `${Math.floor(min / 60)} h ${min % 60} min`;
 }
+
+/**
+ * Metres from p to the nearest point on a line (not just its vertices: OneMap lines
+ * have long straight stretches with few points). Flat-earth maths, fine at city scale.
+ */
+export function distanceToLine(p: LngLat, line: LngLat[]): number {
+	const mPerLat = 111_320;
+	const mPerLng = mPerLat * Math.cos((p[1] * Math.PI) / 180);
+	const xy = (c: LngLat) => [(c[0] - p[0]) * mPerLng, (c[1] - p[1]) * mPerLat];
+	let best = Infinity;
+	for (let i = 0; i < line.length - 1; i++) {
+		const [ax, ay] = xy(line[i]);
+		const [bx, by] = xy(line[i + 1]);
+		const dx = bx - ax;
+		const dy = by - ay;
+		const len2 = dx * dx + dy * dy;
+		// p is the origin, so project (0, 0) onto segment a→b
+		const t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+		best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+	}
+	return best;
+}
