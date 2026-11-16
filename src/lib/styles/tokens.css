@@ -46,7 +46,7 @@
 	/* Touch — bigger than the usual 44px because riders wear gloves */
 	--tap: 48px;
 	--header-h: 52px;
-	--tabbar-h: 60px;
+	--tabbar-h: 66px;
 
 	/* Phone frame shown on desktop */
 	--app-max-w: 430px;

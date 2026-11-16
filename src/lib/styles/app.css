@@ -35,11 +35,14 @@ button {
  * centred phone-shaped frame, so graders on a laptop see the real mobile UI.
  */
 .app {
-	position: relative;
-	/* phones and tablets: always the full screen, whatever Safari's page zoom is */
-	width: 100%;
-	height: 100dvh;
-	margin: 0 auto;
+	/*
+	 * Phones and tablets: pinned to all four edges, so it is exactly the screen.
+	 * Not height: 100dvh, which iOS gets wrong in home-screen apps (it comes up a
+	 * status bar short, leaving the tab bar floating above an empty strip), and
+	 * not a width cap, which left grey bars with Safari's page zoom below 100%.
+	 */
+	position: fixed;
+	inset: 0;
 	overflow: hidden;
 	background: var(--bg);
 	/* header / screen / tab bar */
@@ -55,7 +58,12 @@ button {
  */
 @media (hover: hover) and (pointer: fine) {
 	.app {
+		position: relative;
+		inset: auto;
+		width: 100%;
 		max-width: var(--app-max-w);
+		height: 100dvh;
+		margin: 0 auto;
 	}
 }
 
