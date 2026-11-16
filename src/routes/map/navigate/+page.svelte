@@ -311,7 +311,8 @@
 		mapView.clear();
 	}
 
-	// "Open route in map" from a saved route: /map/navigate?route=<id>
+	// A saved route: /map/navigate?route=<id> ("Open route in map"),
+	// plus &start=1 to go straight into turn-by-turn (Follow Route → Start).
 	onMount(async () => {
 		const id = page.url.searchParams.get('route');
 		if (!id) return;
@@ -320,8 +321,8 @@
 			const saved = toMapRoute(await getRoute(id));
 			destination = saved.to;
 			mapView.setRoute(saved, true);
-			mapView.parking = await fetchBikeParking(saved.to.coord).catch(() => []);
-			mapView.selectedParking = null;
+			if (page.url.searchParams.get('start') === '1') startNavigation();
+			await loadParking(saved.to);
 		} catch (e) {
 			console.error('Saved route failed to load:', e);
 			toast.show('Could not open that route');
