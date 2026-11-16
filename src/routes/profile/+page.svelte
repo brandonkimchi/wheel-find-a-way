@@ -26,7 +26,11 @@
 	const soon = () => toast.show('Coming soon');
 
 	const menu = [
-		{ label: 'Friends and Followers', icon: UserCheck, onclick: soon },
+		{
+			label: 'Friends and Followers',
+			icon: UserCheck,
+			onclick: () => goto(resolve('/profile/friends'))
+		},
 		{ label: 'Saved routes', icon: Route, onclick: () => goto(resolve('/profile/saved')) },
 		{ label: 'Plan a route', icon: ClipboardList, onclick: () => goto(resolve('/map/plan')) },
 		{ label: 'Reported hazards', icon: TriangleAlert, onclick: soon },

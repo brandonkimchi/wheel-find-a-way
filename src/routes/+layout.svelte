@@ -13,6 +13,7 @@
 		if (p === '/map/plan') return 'Route Planner';
 		if (p.startsWith('/map')) return 'Map View';
 		if (p === '/profile/saved') return 'Saved Routes';
+		if (p === '/profile/friends') return 'Friends';
 		if (p.startsWith('/profile')) return 'Profile';
 		if (p === '/login' || p === '/signup') return 'Login';
 		return 'Home Feed';
