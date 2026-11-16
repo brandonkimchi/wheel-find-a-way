@@ -13,7 +13,9 @@
 			? 'Map View'
 			: page.url.pathname.startsWith('/profile')
 				? 'Profile'
-				: 'Home Feed'
+				: page.url.pathname === '/login' || page.url.pathname === '/signup'
+					? 'Login'
+					: 'Home Feed'
 	);
 </script>
 

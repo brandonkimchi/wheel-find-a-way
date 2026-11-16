@@ -5,6 +5,19 @@ import { defineEnvVars } from '@sveltejs/kit/env';
  * Private (non-public) values are only importable on the server via `$app/env/private`.
  */
 export const variables = defineEnvVars({
+	PUBLIC_SUPABASE_URL: {
+		description: 'Supabase project URL (Project Settings → API). Leave unset to disable accounts.',
+		public: true,
+		static: true,
+		schema: (value) => value || undefined
+	},
+	PUBLIC_SUPABASE_ANON_KEY: {
+		description:
+			'Supabase anon (public) key. Safe in the browser: row-level security in supabase/schema.sql protects the data.',
+		public: true,
+		static: true,
+		schema: (value) => value || undefined
+	},
 	ORS_API_KEY: {
 		description: 'OpenRouteService API key. Leave unset to use the mock router.',
 		// returning undefined makes it optional
