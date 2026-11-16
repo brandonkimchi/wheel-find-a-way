@@ -29,11 +29,14 @@
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
+	import { hazards } from '#lib/stores/hazards.svelte.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { kindLabel } from '#lib/services/hazards.ts';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
 	import { createNavMarkerElement } from './userMarker.ts';
-	import { nearestIndex } from '#lib/geo.ts';
+	import { distance, nearestIndex } from '#lib/geo.ts';
 	import './bikeMarker.css';
 
 	// Provide Vite's bundled worker URL to MapLibre
@@ -95,6 +98,9 @@
 
 	const ROUTE_SOURCE = 'active-route';
 	const ALT_SOURCE = 'alt-routes';
+	const HAZARD_SEGMENTS = 'hazard-segments';
+	/** a hazard this close (metres) to the route turns that stretch red */
+	const HAZARD_ON_ROUTE_M = 30;
 
 	// Flip to true to show a live on-map readout of heading / speed / applied rotation
 	const DEBUG = false;
@@ -197,6 +203,21 @@
 				layout: { 'line-cap': 'round', 'line-join': 'round' },
 				paint: { 'line-color': '#17845a', 'line-width': 5 }
 			});
+			// Stretches of the route next to a reported hazard, drawn red on top.
+			map.addSource(HAZARD_SEGMENTS, {
+				type: 'geojson',
+				data: { type: 'FeatureCollection', features: [] }
+			});
+			map.addLayer({
+				id: 'hazard-segments',
+				type: 'line',
+				source: HAZARD_SEGMENTS,
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: { 'line-color': '#e0403a', 'line-width': 6 }
+			});
+
+			// Load hazards for whatever the map shows, after each pan/zoom.
+			map.on('moveend', loadHazards);
 
 			// Create the user location marker. It holds BOTH visuals and we toggle
 			// a `.nav` class to switch between them:
@@ -229,6 +250,7 @@
 
 			// Signal that layers/markers can now be synced from props.
 			mapReady = true;
+			loadHazards();
 		});
 
 		map.on('error', (e: ErrorEvent) => {
@@ -434,6 +456,76 @@
 		});
 	});
 
+	// ── Reported hazards ──────────────────────────────────────────────────
+	function loadHazards() {
+		if (!map || map.getZoom() < 11) return;
+		const b = map.getBounds();
+		hazards.load([
+			[b.getWest(), b.getSouth()],
+			[b.getEast(), b.getNorth()]
+		]);
+	}
+
+	// The first load can happen before we know who's logged in; retry once we do.
+	$effect(() => {
+		if (mapReady && auth.user) loadHazards();
+	});
+
+	let hazardMarkers: Marker[] = [];
+	$effect(() => {
+		if (!mapReady || !map) return;
+		for (const m of hazardMarkers) m.remove();
+		hazardMarkers = [];
+		for (const h of hazards.list) {
+			const el = document.createElement('button');
+			el.type = 'button';
+			el.className = 'hazard-pin';
+			const label = h.kind === 'hazard' ? 'Hazard Reported' : kindLabel(h.kind);
+			el.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span></span>`;
+			el.querySelector('span')!.textContent = label;
+			el.setAttribute('aria-label', h.description ? `${label}: ${h.description}` : label);
+			el.addEventListener('click', (e) => {
+				e.stopPropagation();
+				toast.show(h.description ? `${label}: ${h.description}` : label, 3500);
+			});
+			hazardMarkers.push(
+				new Marker({ element: el, anchor: 'left', offset: [6, 0] })
+					.setLngLat([h.lng, h.lat])
+					.addTo(map)
+			);
+		}
+	});
+
+	// Red stretches of the route next to hazards.
+	$effect(() => {
+		if (!mapReady || !map) return;
+		const src = map.getSource(HAZARD_SEGMENTS) as GeoJSONSource | undefined;
+		if (!src) return;
+		const line = route?.coordinates ?? [];
+		const segments =
+			line.length < 2
+				? []
+				: hazards.list.flatMap((h) => {
+						const at: [number, number] = [h.lng, h.lat];
+						const i = nearestIndex(line, at);
+						if (distance(line[i], at) > HAZARD_ON_ROUTE_M) return [];
+						// a short stretch either side of the closest point
+						const from = Math.max(0, i - 2);
+						const to = Math.min(line.length, i + 3);
+						return [line.slice(from, to)];
+					});
+		src.setData({
+			type: 'FeatureCollection',
+			features: segments
+				.filter((c) => c.length > 1)
+				.map((coordinates) => ({
+					type: 'Feature',
+					properties: {},
+					geometry: { type: 'LineString', coordinates }
+				}))
+		});
+	});
+
 	// ── Bike-parking markers ──────────────────────────────────────────────
 	$effect(() => {
 		if (!mapReady || !map) return;
@@ -457,6 +549,8 @@
 		parkingMarkers = [];
 		for (const m of altMarkers) m.remove();
 		altMarkers = [];
+		for (const m of hazardMarkers) m.remove();
+		hazardMarkers = [];
 		if (coneRaf != null) cancelAnimationFrame(coneRaf);
 		map?.remove();
 		map = null;
@@ -525,11 +619,32 @@
 		Report
 	</button>
 
-	<ReportSheet bind:open={reportOpen} />
+	<ReportSheet
+		bind:open={reportOpen}
+		at={() => location.position ?? (map ? map.getCenter().toArray() : null)}
+	/>
 </div>
 
 <style>
 	/* numbered pin on each offered route (Route Selection) */
+	/* "⚠ Hazard Reported" label next to each report */
+	:global(.hazard-pin) {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 3px 8px;
+		border: 1.5px solid #1c2420;
+		border-radius: 999px;
+		background: #ffffff;
+		color: #1c2420;
+		font: 700 11px/1.2 var(--font);
+		white-space: nowrap;
+		box-shadow: 0 2px 6px rgb(0 0 0 / 0.2);
+		cursor: pointer;
+	}
+	:global(.hazard-pin svg) {
+		color: #e0403a;
+	}
 	:global(.alt-pin) {
 		width: 30px;
 		height: 30px;

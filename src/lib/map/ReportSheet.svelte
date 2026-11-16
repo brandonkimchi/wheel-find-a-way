@@ -1,40 +1,99 @@
 <script lang="ts">
-	import { Construction, CircleAlert, Car, Ellipsis, X } from '@lucide/svelte';
+	// Report flow from the sketches: pick a type → add a description → Report.
+	// The report is pinned where the rider is (or the map centre without GPS).
+	import { X } from '@lucide/svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { HAZARD_KINDS, reportHazard, type HazardKind } from '#lib/services/hazards.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
+	import type { LngLat } from '#lib/types.ts';
 
-	let { open = $bindable(false) }: { open?: boolean } = $props();
+	interface Props {
+		open?: boolean;
+		/** where to pin the report, read when it's sent */
+		at: () => LngLat | null;
+	}
 
-	// Not in the sketches yet — a minimal version so the Report button does something testable.
-	const TYPES = [
-		{ label: 'Obstruction', icon: Car },
-		{ label: 'Road works', icon: Construction },
-		{ label: 'Hazard', icon: CircleAlert },
-		{ label: 'Other', icon: Ellipsis }
-	];
+	let { open = $bindable(false), at }: Props = $props();
 
-	function report(label: string) {
+	let kind = $state<HazardKind | null>(null);
+	let description = $state('');
+	let sending = $state(false);
+
+	const chosen = $derived(HAZARD_KINDS.find((k) => k.kind === kind));
+
+	function close() {
 		open = false;
-		toast.show(`${label} reported — thanks!`);
+		kind = null;
+		description = '';
+	}
+
+	function pick(k: HazardKind) {
+		if (!auth.user) {
+			close();
+			toast.show('Log in to report hazards');
+			goto(resolve('/login'));
+			return;
+		}
+		kind = k;
+	}
+
+	async function send() {
+		const where = at();
+		if (!kind || !where) return toast.show('Waiting for your location…');
+		sending = true;
+		try {
+			await reportHazard(kind, description, where);
+			toast.show('Thanks! Other riders will see this.');
+			close();
+			hazards.refresh();
+		} catch (e) {
+			console.error('Report failed:', e);
+			toast.show('Could not send the report');
+		} finally {
+			sending = false;
+		}
 	}
 </script>
 
 {#if open}
-	<div class="backdrop" role="presentation" onclick={() => (open = false)}></div>
+	<div class="backdrop" role="presentation" onclick={close}></div>
 	<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="report-title">
-		<div class="head">
-			<h2 id="report-title">Report an issue here</h2>
-			<button class="close" type="button" aria-label="Close" onclick={() => (open = false)}>
-				<X size={22} />
-			</button>
-		</div>
-		<div class="grid">
-			{#each TYPES as t (t.label)}
-				<button type="button" class="type" onclick={() => report(t.label)}>
-					<t.icon size={26} />
-					{t.label}
+		{#if !chosen}
+			<div class="head">
+				<h2 id="report-title">Report</h2>
+				<button class="close" type="button" aria-label="Close" onclick={close}>
+					<X size={22} />
 				</button>
-			{/each}
-		</div>
+			</div>
+			<div class="grid">
+				{#each HAZARD_KINDS as t (t.kind)}
+					<button type="button" class="type" onclick={() => pick(t.kind)}>
+						<span class="tile"><t.icon size={28} /></span>
+						{t.label}
+					</button>
+				{/each}
+			</div>
+		{:else}
+			<h2 id="report-title" class="detail-title">
+				<chosen.icon size={20} /> Report {chosen.label}
+			</h2>
+			<label class="visually-hidden" for="hazard-desc">Description</label>
+			<textarea
+				id="hazard-desc"
+				placeholder="Add a description (optional)"
+				maxlength="280"
+				rows="4"
+				bind:value={description}></textarea>
+			<div class="buttons">
+				<button type="button" class="btn primary" disabled={sending} onclick={send}>
+					{sending ? 'Sending…' : 'Report'}
+				</button>
+				<button type="button" class="btn" onclick={close}>Cancel</button>
+			</div>
+		{/if}
 	</div>
 {/if}
 
@@ -77,21 +136,67 @@
 	}
 	.grid {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: var(--sp-2);
+		grid-template-columns: repeat(3, 1fr);
+		gap: var(--sp-3) var(--sp-2);
 	}
 	.type {
-		min-height: 72px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		justify-content: center;
 		gap: var(--sp-1);
-		border: 1px solid var(--border);
-		border-radius: var(--radius);
-		background: var(--surface-2);
-		font-size: var(--fs-sm);
+		padding: 0;
+		border: none;
+		background: none;
+		font-size: var(--fs-xs);
 		font-weight: 600;
 		cursor: pointer;
+	}
+	.tile {
+		width: 60px;
+		height: 60px;
+		display: grid;
+		place-items: center;
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+	.type:active .tile {
+		background: var(--surface-2);
+	}
+	.detail-title {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		margin-bottom: var(--sp-3);
+	}
+	textarea {
+		width: 100%;
+		padding: var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+		font: inherit;
+		resize: none;
+	}
+	.buttons {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--sp-2);
+		margin-top: var(--sp-3);
+	}
+	.btn {
+		min-height: 44px;
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.btn.primary {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: var(--accent-ink);
+	}
+	.btn:disabled {
+		opacity: 0.6;
 	}
 </style>
