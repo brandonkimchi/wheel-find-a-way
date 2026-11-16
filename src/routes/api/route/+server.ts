@@ -2,7 +2,7 @@ import { json, error } from '@sveltejs/kit';
 import { ORS_API_KEY, ONEMAP_TOKEN, ONEMAP_EMAIL, ONEMAP_PASSWORD } from '$app/env/private';
 import { mockRoute } from '#lib/mocks/mockRoute.ts';
 import { getOneMapToken, hasOneMapCredentials } from '#lib/server/onemapAuth.ts';
-import { decodePolyline, nearestIndex } from '#lib/geo.ts';
+import { decodePolyline, distanceToLine, nearestIndex } from '#lib/geo.ts';
 import type { LngLat, Maneuver, Place, Route, RouteStep } from '#lib/types.ts';
 import type { RequestHandler } from './$types';
 
@@ -79,28 +79,6 @@ function overlap(a: Route, b: Route): number {
 	const sample = a.coordinates.filter((_, i) => i % step === 0);
 	const near = sample.filter((p) => distanceToLine(p, b.coordinates) < 30);
 	return near.length / sample.length;
-}
-
-/**
- * Metres from p to the nearest point on a line (not just its vertices: OneMap lines
- * have long straight stretches with few points). Flat-earth maths, fine at city scale.
- */
-function distanceToLine(p: LngLat, line: LngLat[]): number {
-	const mPerLat = 111_320;
-	const mPerLng = mPerLat * Math.cos((p[1] * Math.PI) / 180);
-	const xy = (c: LngLat) => [(c[0] - p[0]) * mPerLng, (c[1] - p[1]) * mPerLat];
-	let best = Infinity;
-	for (let i = 0; i < line.length - 1; i++) {
-		const [ax, ay] = xy(line[i]);
-		const [bx, by] = xy(line[i + 1]);
-		const dx = bx - ax;
-		const dy = by - ay;
-		const len2 = dx * dx + dy * dy;
-		// p is the origin, so project (0, 0) onto segment a→b
-		const t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
-		best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
-	}
-	return best;
 }
 
 /** One route from the first provider that works: OneMap → OpenRouteService → mock. */

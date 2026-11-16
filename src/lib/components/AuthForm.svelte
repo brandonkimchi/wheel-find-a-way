@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Shared layout for the Login and Create Account screens (iteration 2 sketches).
 	import type { Snippet } from 'svelte';
+	import Logo from './Logo.svelte';
 
 	interface Props {
 		submitLabel: string;
@@ -15,7 +16,7 @@
 </script>
 
 <div class="auth">
-	<h1>WheelFindAWay</h1>
+	<h1><Logo height={30} /></h1>
 
 	<form
 		onsubmit={(e) => {
@@ -47,12 +48,9 @@
 		padding: var(--sp-5);
 	}
 	h1 {
+		display: flex;
+		justify-content: center;
 		margin: 0 0 var(--sp-6);
-		text-align: center;
-		font-size: var(--fs-xl);
-		font-weight: 800;
-		letter-spacing: -0.02em;
-		color: var(--accent);
 	}
 	form {
 		display: flex;

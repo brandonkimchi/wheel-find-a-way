@@ -4,6 +4,7 @@
 import { Ban, CloudRain, Construction, Ellipsis, MapPinOff, TriangleAlert } from '@lucide/svelte';
 import { auth } from '#lib/stores/auth.svelte.ts';
 import { supabase } from '#lib/supabase.ts';
+import { distanceToLine } from '#lib/geo.ts';
 import type { LngLat } from '#lib/types.ts';
 
 export type HazardKind =
@@ -97,4 +98,10 @@ export async function answerHazard(id: string, stillThere: boolean) {
 export async function deleteHazard(id: string) {
 	const { error } = await db().from('hazards').delete().eq('id', id);
 	if (error) throw error;
+}
+
+/** Active hazards within `metres` of a route line (the map turns those stretches red). */
+export function hazardsOnRoute(line: LngLat[], list: Hazard[], metres = 30): Hazard[] {
+	if (line.length < 2) return [];
+	return list.filter((h) => distanceToLine([h.lng, h.lat], line) <= metres);
 }

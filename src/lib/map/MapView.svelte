@@ -32,11 +32,10 @@
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { kindLabel } from '#lib/services/hazards.ts';
-	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
 	import { createNavMarkerElement } from './userMarker.ts';
-	import { distance, nearestIndex } from '#lib/geo.ts';
+	import { distanceToLine, nearestIndex } from '#lib/geo.ts';
 	import './bikeMarker.css';
 
 	// Provide Vite's bundled worker URL to MapLibre
@@ -102,9 +101,6 @@
 	/** a hazard this close (metres) to the route turns that stretch red */
 	const HAZARD_ON_ROUTE_M = 30;
 
-	// Flip to true to show a live on-map readout of heading / speed / applied rotation
-	const DEBUG = false;
-
 	/** Tilted, zoomed-in camera for the on-the-ground navigation feel. */
 	const NAV_PITCH = 55;
 	const NAV_ZOOM = 17.5;
@@ -126,14 +122,13 @@
 		const p = new PMTiles(PMTILES_URL);
 		protocol.add(p);
 
-		// TODO: persist last known position to localStorage so the map can start
-		// centered on the user's location on reload, instead of DEFAULT_ORIGIN.
-		// location.startGps() is async — position is always null here on first load.
+		// location.startGps() is async, so position is usually still null here.
 		map = new MapLibreMap({
 			container: 'map-container',
 			zoom: 14,
 			minZoom: 10,
-			center: location.position ?? DEFAULT_ORIGIN.coord,
+			// live GPS, else where you were last time, else the default spot
+			center: location.best,
 			// restricts bounds to southwest corner of Singapore to northeast corner
 			maxBounds: [
 				[103.6, 1.2],
@@ -201,7 +196,7 @@
 				type: 'line',
 				source: ROUTE_SOURCE,
 				layout: { 'line-cap': 'round', 'line-join': 'round' },
-				paint: { 'line-color': '#17845a', 'line-width': 5 }
+				paint: { 'line-color': '#0b63f3', 'line-width': 5 }
 			});
 			// Stretches of the route next to a reported hazard, drawn red on top.
 			map.addSource(HAZARD_SEGMENTS, {
@@ -353,11 +348,9 @@
 	let coneAngle = 0; // current (rendered) angle, unwrapped
 	let coneTarget = 0; // latest unwrapped target angle
 	let coneRaf: number | null = null;
-	let dbgApplied = $state(0); // last rotation applied to the marker (for DEBUG readout)
 
 	function applyConeAngle() {
 		userMarker?.setRotation(coneAngle);
-		dbgApplied = coneAngle;
 	}
 
 	function animateCone() {
@@ -539,7 +532,8 @@
 				: hazards.list.flatMap((h) => {
 						const at: [number, number] = [h.lng, h.lat];
 						const i = nearestIndex(line, at);
-						if (distance(line[i], at) > HAZARD_ON_ROUTE_M) return [];
+						// same test as the "passes N hazards" warning, so they always agree
+						if (distanceToLine(at, line) > HAZARD_ON_ROUTE_M) return [];
 						// a short stretch either side of the closest point
 						const from = Math.max(0, i - 2);
 						const to = Math.min(line.length, i + 3);
@@ -607,17 +601,6 @@
 
 <div class="map">
 	<div id="map-container" class="canvas"></div>
-
-	<!-- Live debug readout — toggled by the DEBUG constant above. -->
-	{#if DEBUG}
-		<div class="dbg">
-			mode: {location.mode}<br />
-			prop heading: {heading.toFixed(1)}<br />
-			loc heading: {location.heading.toFixed(1)}<br />
-			speed: {location.speed.toFixed(2)} m/s<br />
-			applied rot: {dbgApplied.toFixed(1)}°
-		</div>
-	{/if}
 
 	<!-- Legacy SVG overlay (still rendered but visually behind the map container) -->
 	{#if overlay}
@@ -701,7 +684,7 @@
 	}
 	:global(.alt-pin.selected) {
 		border-color: #ffffff;
-		background: #17845a;
+		background: #0b63f3;
 		color: #ffffff;
 	}
 	.map {
@@ -722,23 +705,6 @@
 		pointer-events: none;
 		opacity: 0; /* Hidden once map is live — overlays migrate to map layers next */
 	}
-	/* TEMP DEBUG readout — remove once the cone rotation is confirmed. */
-	.dbg {
-		position: absolute;
-		top: var(--sp-3);
-		left: var(--sp-3);
-		z-index: 40;
-		padding: 6px 8px;
-		border-radius: 8px;
-		background: rgb(0 0 0 / 0.72);
-		color: #fff;
-		font:
-			600 11px/1.35 ui-monospace,
-			monospace;
-		pointer-events: none;
-		white-space: nowrap;
-	}
-
 	/* MapLibre marker styling */
 	:global(.user-cone) {
 		cursor: default;

@@ -1,5 +1,21 @@
 import { bearing, cumulative, distance, lerp } from '#lib/geo.ts';
-import type { LngLat } from '#lib/types.ts';
+import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
+import type { LngLat, Place } from '#lib/types.ts';
+
+/** Where you last were (this device only), so the map can open there next time. */
+const LAST_KEY = 'wfaw.lastPosition';
+/** Save the last position at most this often (ms), or after moving this far (m). */
+const SAVE_EVERY_MS = 30_000;
+const SAVE_AFTER_M = 100;
+
+function readLast(): LngLat | null {
+	try {
+		const v = JSON.parse(localStorage.getItem(LAST_KEY) ?? 'null');
+		return Array.isArray(v) && v.length === 2 && v.every(Number.isFinite) ? (v as LngLat) : null;
+	} catch {
+		return null;
+	}
+}
 
 export type LocationMode = 'gps' | 'mock';
 
@@ -43,6 +59,45 @@ class Location {
 	accuracy = $state(Infinity);
 	/** when the last fix was accepted (ms) */
 	#fixAt = 0;
+	/** where you were last time (saved on this device), until live GPS takes over */
+	lastKnown = $state<LngLat | null>(readLast());
+	#savedAt = 0;
+
+	/** Live position, else where you last were, else the app's default spot. */
+	get best(): LngLat {
+		return this.position ?? this.lastKnown ?? DEFAULT_ORIGIN.coord;
+	}
+
+	/** `best` as a named place, for planning a route from it. */
+	get bestPlace(): Place {
+		if (this.position) return { name: 'My location', coord: this.position };
+		if (this.lastKnown) return { name: 'Last known location', coord: this.lastKnown };
+		return DEFAULT_ORIGIN;
+	}
+
+	/** Remember a real GPS position (throttled). Never called for demo rides. */
+	#remember(p: LngLat) {
+		const now = Date.now();
+		const moved = this.lastKnown ? distance(this.lastKnown, p) : Infinity;
+		if (now - this.#savedAt < SAVE_EVERY_MS && moved < SAVE_AFTER_M) return;
+		this.#savedAt = now;
+		this.lastKnown = p;
+		try {
+			localStorage.setItem(LAST_KEY, JSON.stringify(p));
+		} catch {
+			// not remembered, which is fine
+		}
+	}
+
+	/** Forget the saved position (on log out / account deletion). */
+	forgetLast() {
+		this.lastKnown = null;
+		try {
+			localStorage.removeItem(LAST_KEY);
+		} catch {
+			// nothing saved
+		}
+	}
 
 	/** GPS can't work right now (not just slow): use a demo ride instead. */
 	get blocked() {
@@ -127,6 +182,7 @@ class Location {
 
 				this.position = next;
 				this.speed = speed;
+				this.#remember(next);
 			},
 			(e) => {
 				// A timeout just means "no fix yet": watchPosition keeps trying.

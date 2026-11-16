@@ -16,14 +16,15 @@
 		X,
 		ChevronLeft,
 		Settings,
-		Square
+		Square,
+		TriangleAlert
 	} from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import RecentItem from '#lib/components/RecentItem.svelte';
 	import Button from '#lib/components/Button.svelte';
-	import { DEFAULT_ORIGIN, PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
+	import { PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
 	import { byFewestRoads, fetchRoute, fetchRouteOptions } from '#lib/services/routing.ts';
 	import { searchPlaces } from '#lib/services/search.ts';
 	import {
@@ -36,7 +37,7 @@
 	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
 	import { fetchBikeParking } from '#lib/services/bikeParking.ts';
 	import { distance, formatDistance, formatDuration } from '#lib/geo.ts';
-	import { answerHazard, kindLabel, type Hazard } from '#lib/services/hazards.ts';
+	import { answerHazard, hazardsOnRoute, kindLabel, type Hazard } from '#lib/services/hazards.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { maneuverIcon } from '#lib/map/maneuverIcon.ts';
@@ -114,7 +115,7 @@
 
 	/** Where the ride starts: live GPS if we have it, else the demo origin. */
 	function startPlace(): Place {
-		return location.position ? { name: 'My location', coord: location.position } : DEFAULT_ORIGIN;
+		return location.bestPlace;
 	}
 
 	/** Look up a typed query against the recent places and preset destinations. */
@@ -160,6 +161,11 @@
 			planning = false;
 		}
 	}
+
+	/** How many reported hazards a route passes (the same ones drawn red on the map). */
+	const hazardCount = (r: Route | null) =>
+		r ? hazardsOnRoute(r.coordinates, hazards.list).length : 0;
+	const hazardText = (n: number) => `${n} reported hazard${n === 1 ? '' : 's'}`;
 
 	/** Bike parking around the destination, if the setting is on (non-fatal if it fails). */
 	async function loadParking(dest: Place) {
@@ -334,7 +340,7 @@
 
 	/** Show bike parking near the rider right now, with no route planned yet. */
 	async function parkingNearMe() {
-		const here = location.position ?? DEFAULT_ORIGIN.coord;
+		const here = location.best;
 		try {
 			mapView.parking = await fetchBikeParking(here);
 			mapView.selectedParking = null;
@@ -499,6 +505,11 @@
 						{#if r.roadShare != null}
 							<span class="choice-roads">{Math.round(r.roadShare * 100)}% on roads</span>
 						{/if}
+						{#if hazardCount(r)}
+							<span class="choice-hazards">
+								<TriangleAlert size={13} /> Passes {hazardText(hazardCount(r))}
+							</span>
+						{/if}
 					</button>
 				</li>
 			{/each}
@@ -524,6 +535,12 @@
 					>{mapView.route.source === 'onemap' ? 'OneMap' : mapView.route.source}</span
 				>
 			</p>
+			{#if hazardCount(mapView.route)}
+				<p class="hazard-warning" role="status">
+					<TriangleAlert size={18} />
+					This route passes {hazardText(hazardCount(mapView.route))}. They're marked in red.
+				</p>
+			{/if}
 			<div class="start">
 				<Button block disabled={planning} onclick={startNavigation}>
 					<Play size={18} /> Start navigation
@@ -816,6 +833,32 @@
 		display: flex;
 		align-items: center;
 		gap: var(--sp-1);
+	}
+	.choice-hazards {
+		grid-column: 1 / -1;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		font-size: var(--fs-xs);
+		font-weight: 700;
+		color: var(--danger);
+	}
+	/* the selected (dark) row needs a lighter red to stay readable */
+	.choice.selected .choice-hazards {
+		color: #ff9b96;
+	}
+	.hazard-warning {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		margin: 0 0 var(--sp-3);
+		padding: var(--sp-2) var(--sp-3);
+		border: 1.5px solid var(--danger);
+		border-radius: var(--radius-sm);
+		background: #fdecec;
+		color: #a3201b;
+		font-size: var(--fs-sm);
+		font-weight: 600;
 	}
 	.choice-roads {
 		grid-column: 1 / -1;

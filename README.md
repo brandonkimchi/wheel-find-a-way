@@ -1,87 +1,114 @@
 # WheelFindAWay
 
-A mobile-only bike app (UI/UX project) built from the iteration 2 sketches.
-SvelteKit + TypeScript, deployed on Vercel.
+A mobile-first cycling app for Singapore: plan and follow bike routes, record rides, find bike
+parking, warn other riders about hazards, and share routes with friends.
+
+SvelteKit + TypeScript, MapLibre maps, Supabase (accounts + database), deployed on Vercel.
+Live: **https://wheel-find-a-way.vercel.app**
+
+## Features
+
+| Area          | What it does                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Accounts      | Sign up, log in, forgot/reset password, profile photo, change username, delete account and data                    |
+| Home Feed     | Routes shared by the community — **Everyone / Following** — with ratings, comments, bookmark and share             |
+| Navigate      | Search any place (OneMap), recent places, popular spots, up to 3 route choices, turn-by-turn with live GPS         |
+| Route options | Navigation settings: show bike parking at the destination, **avoid roads** (ranks routes by least riding on roads) |
+| Follow Route  | Find shared routes nearby, saved or recent, see them on the map, and ride one with turn-by-turn                    |
+| Ride & Record | Records your ride (time, distance, trail), saves it, adds to your km                                               |
+| Route Planner | Plan multi-stop routes (A → B → C…) and save them                                                                  |
+| Hazards       | Report hazards on the map; riders passing by confirm "still there?"; routes warn how many hazards they pass        |
+| Bike parking  | LTA DataMall bicycle parking near your destination, tap to reroute there                                           |
+| Social        | Follow people, friends (mutual follows), other people's profiles, reviews and star ratings, notifications          |
+| Saved routes  | Community (bookmarked), Recorded and Planned tabs                                                                  |
 
 ## Quick start
 
 ```bash
 pnpm install
+cp .env.example .env   # then fill it in (see below)
 pnpm dev
 ```
 
 Open http://localhost:5173. On a laptop the app shows inside a phone frame; on a phone it fills the screen.
+Without any keys it still runs: routes, parking and the map fall back to demo data, and accounts are off.
 
-## Screens
+## Setup
 
-| Path            | Sketch | Screen                                                                     |
-| --------------- | ------ | -------------------------------------------------------------------------- |
-| `/`             | 1      | Home Feed — community / friend route posts                                 |
-| `/map`          | 2      | Map View — Navigate / Follow Route / Ride & Record                         |
-| `/map/navigate` | 2A     | Where to? search, Bike-Sharing / Popular Spots, recent places              |
-| `/map/follow`   | 2B     | Search routes, PCN Trails / Popular Routes, recent → nearby routes + Start |
-| `/map/record`   | 2C     | Record button → live timer, stop button, distance and trail                |
-| `/profile`      | —      | Placeholder (not sketched yet)                                             |
+### 1. Environment variables (`.env` locally, Vercel → Settings → Environment Variables when deployed)
 
-Every Map View screen has the compass, recenter and **Report** buttons from the sketches.
+| Variable                     | What for                                                   | Where to get it                       |
+| ---------------------------- | ---------------------------------------------------------- | ------------------------------------- |
+| `PUBLIC_SUPABASE_URL`        | Accounts + database                                        | Supabase → Project Settings → API     |
+| `PUBLIC_SUPABASE_ANON_KEY`   | Accounts + database (the public/publishable key)           | Supabase → Project Settings → API     |
+| `ONEMAP_EMAIL` / `_PASSWORD` | Singapore cycling routes (token renews itself)             | Free account at onemap.gov.sg/apidocs |
+| `ONEMAP_TOKEN`               | Optional fallback token (expires after ~3 days)            | OneMap account page                   |
+| `ORS_API_KEY`                | Alternative routes + "how much is on roads"                | Free key at openrouteservice.org      |
+| `LTA_ACCOUNT_KEY`            | Bicycle parking                                            | Request at datamall.lta.gov.sg        |
+| `VITE_PMTILES_URL`           | Singapore map tiles (without it the map shows a demo city) | Your PMTiles file URL                 |
 
-## The map is a placeholder
+`PUBLIC_*` and `VITE_*` values are built into the app, so **redeploy after changing them**.
+Never put the Supabase `service_role` key or database password in the app.
 
-`src/lib/map/MapView.svelte` draws a plain grid with the rider puck, so all screens work
-before the real map is chosen. Route loops and the recorded trail are SVG overlays passed in
-through its `overlay` snippet. To plug in the LTA (or any) map, replace the `<svg>` in that
-file with the map and redraw those overlays as map layers — the screens around it don't change.
+### 2. Database (Supabase)
+
+In the Supabase dashboard → **SQL Editor**, run each file in `supabase/` **once, in this order**:
+
+`schema.sql` → `02_routes.sql` → `03_follows.sql` → `04_hazards.sql` → `05_hazard_rule.sql` →
+`06_route_start.sql` → `07_reviews.sql` → `08_places.sql` → `09_avatars.sql` →
+`10_launch_fixes.sql` → `11_notifications.sql`
+
+Every table has row-level security: people can only change their own data, and private things
+(unshared routes, visit history) are only visible to their owner.
+
+### 3. Supabase settings
+
+- **Authentication → URL Configuration:** Site URL = your Vercel URL; Redirect URLs include
+  `https://<your-app>.vercel.app/**` and `http://localhost:5173/**` (sign-up confirmation and
+  password-reset links need these).
+- The built-in email service only sends a few emails an hour. For real use, add your own SMTP
+  under Authentication → Emails.
 
 ## Testing on your phone
 
-GPS needs **HTTPS** (or localhost):
+GPS only works on **HTTPS** pages, so test on the Vercel URL (or a PR's preview URL), not
+`http://192.168…` from `pnpm dev --host`. If location is blocked or off, the map says why.
 
-1. **Easiest:** push to GitHub and open the Vercel preview URL on your phone.
-2. **Local:** `pnpm dev --host`, then `npx cloudflared tunnel --url http://localhost:5173` and open the https URL.
-
-Ride & Record uses real GPS. If there is none (laptop, permission denied) it switches to a
-demo ride after a few seconds so the timer, distance and trail still move.
-
-On iPhone, Share → _Add to Home Screen_ opens it full-screen like a native app.
+- Ride & Record switches to a demo ride if GPS is blocked; demo rides are never saved.
+- To test navigation from a desk, set `SIMULATE = true` in `src/routes/map/navigate/+page.svelte`
+  (replays the route as fake GPS). Set it back before committing.
+- On iPhone, Share → _Add to Home Screen_ installs it with the app icon.
 
 ## Project structure
 
 ```
 src/
 ├── routes/
-│   ├── +layout.svelte        # header + screen + tab bar (phone frame on desktop)
-│   ├── +page.svelte          # 1  Home Feed
-│   ├── map/+page.svelte      # 2  Map View
-│   ├── map/navigate/         # 2A
-│   ├── map/follow/           # 2B
-│   ├── map/record/           # 2C
-│   ├── profile/
-│   └── api/route/+server.ts  # routing proxy (for turn-by-turn later; mock without a key)
+│   ├── +page.svelte              # Home Feed
+│   ├── login, signup, forgot, reset-password
+│   ├── map/                      # shared map layout + Navigate, Follow Route, Ride & Record,
+│   │                             # Route Planner (plan/), route details (routes/[id])
+│   ├── profile/                  # profile + saved, friends, hazards, reviews, settings
+│   ├── people/[id]/              # someone else's profile
+│   ├── notifications/
+│   └── api/                      # server-side proxies that keep API keys secret:
+│                                 # route (OneMap/ORS), search (OneMap), bike-parking (LTA)
 └── lib/
-    ├── components/           # AppHeader, TabBar, Panel, SearchBar, Chip, RecentItem, FeedCard…
-    ├── map/                  # MapView (placeholder), ReportSheet
-    ├── mocks/data.ts         # ← all sample feed posts, recents and routes
-    ├── stores/               # location (GPS / demo replay), toast
-    ├── styles/tokens.css     # ← all colours, type, spacing
+    ├── components/               # header, tab bar, cards, lists, stars, avatar…
+    ├── map/                      # MapView (MapLibre), report sheet, markers, map styles
+    ├── services/                 # talking to Supabase and our API (routes, follows, hazards…)
+    ├── stores/                   # app-wide state: auth, GPS location, map, settings, toasts
+    ├── styles/tokens.css         # ← all colours, type and spacing
     └── geo.ts, types.ts
-docs/                         # personas, flows, usability tests, decisions
+supabase/                         # database setup, run in order (see above)
+docs/                             # design decisions
 ```
 
-## Where to change things
+## Contributing (Vercel deploys)
 
-- **Look & feel:** `src/lib/styles/tokens.css`
-- **Sample content:** `src/lib/mocks/data.ts`
-- **Map:** `src/lib/map/MapView.svelte`
-
-Buttons for flows that aren't sketched yet (e.g. after picking a destination) show a short
-"not designed yet" toast, so testers know it's intentional.
-
-## Deploy (Vercel)
-
-1. Push to GitHub.
-2. Import the repo at vercel.com → it detects SvelteKit.
-
-Every pull request gets its own preview URL — handy for usability-test participants.
+The Vercel project is on the Hobby plan with a private repo, so **only commits by the project
+owner deploy**. Open a pull request, and have the owner merge it with **"Create a merge commit"**
+(not squash), so the merge commit is theirs and `main` deploys.
 
 ## Scripts
 

@@ -11,10 +11,10 @@
 	--border-strong: #1c2420;
 	--text: #121a16;
 	--text-muted: #5f6d66;
-	--accent: #17845a; /* brand, active tab, selected route */
-	--accent-soft: #dff3e9;
+	--accent: #0b63f3; /* brand (logo blue): buttons, active tab, selected route */
+	--accent-soft: #e3edfe;
 	--accent-ink: #ffffff; /* text on accent */
-	--rider: #2f6fed; /* the rider's position puck */
+	--rider: #0b2a66; /* the rider's position puck: navy, so it stands out on the blue route line */
 	--warn: #c77700;
 	--danger: #e0403a;
 	--map-bg: #e9ede8;
