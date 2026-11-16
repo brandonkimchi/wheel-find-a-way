@@ -25,8 +25,8 @@
 	</a>
 	<a
 		href={resolve('/profile')}
-		class:active={path.startsWith('/profile')}
-		aria-current={path.startsWith('/profile') ? 'page' : undefined}
+		class:active={path.startsWith('/profile') || path.startsWith('/people')}
+		aria-current={path.startsWith('/profile') || path.startsWith('/people') ? 'page' : undefined}
 	>
 		<User size={26} strokeWidth={2.2} />
 		<span class="label">Profile</span>

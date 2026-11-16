@@ -18,10 +18,10 @@
 </script>
 
 <article class="card">
-	<header class="author">
+	<a class="author" href={resolve('/people/[id]', { id: route.user_id })}>
 		<CircleUser size={36} strokeWidth={1.6} />
 		<span class="name">{route.author?.username ?? 'Unknown'}</span>
-	</header>
+	</a>
 
 	<a class="body" {href}>
 		<p class="route">{route.name}</p>
@@ -70,6 +70,9 @@
 		display: flex;
 		align-items: center;
 		gap: var(--sp-2);
+		width: fit-content;
+		color: inherit;
+		text-decoration: none;
 	}
 	.name {
 		font-size: var(--fs-lg);

@@ -74,6 +74,18 @@ export async function listMine(kind: RouteKind): Promise<SavedRoute[]> {
 	return data as SavedRoute[];
 }
 
+/** Routes someone shared to the community, newest first. */
+export async function listSharedBy(userId: string): Promise<SavedRoute[]> {
+	const { data, error } = await db()
+		.from('routes')
+		.select(COLUMNS)
+		.eq('user_id', userId)
+		.eq('is_public', true)
+		.order('created_at', { ascending: false });
+	if (error) throw error;
+	return data as SavedRoute[];
+}
+
 /** Your latest routes, recorded or planned. */
 export async function listRecent(limit = 5): Promise<SavedRoute[]> {
 	const { data, error } = await db()
