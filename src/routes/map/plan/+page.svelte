@@ -8,7 +8,7 @@
 	import Panel from '#lib/components/Panel.svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import { createRoute } from '#lib/services/routes.ts';
-	import { fetchRoute } from '#lib/services/routing.ts';
+	import { fetchRoute, routingError } from '#lib/services/routing.ts';
 	import { searchPlaces } from '#lib/services/search.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
@@ -70,7 +70,12 @@
 			})
 			.catch((e) => {
 				console.error('Planning failed:', e);
-				if (id === planId) toast.show('Could not plan that route');
+				if (id === planId) {
+					// don't leave an old line up that looks like the answer
+					route = null;
+					mapView.clear();
+					toast.show(routingError(e, 'Could not plan that route'));
+				}
 			})
 			.finally(() => {
 				if (id === planId) routing = false;
@@ -87,7 +92,8 @@
 			distance: 0,
 			duration: 0,
 			steps: [],
-			source: legs.every((l) => l.source === legs[0].source) ? legs[0].source : 'mock'
+			// every leg is real (fetchRoute refuses demo routes), so the first one's source will do
+			source: legs[0].source
 		};
 		legs.forEach((leg, i) => {
 			const last = i === legs.length - 1;

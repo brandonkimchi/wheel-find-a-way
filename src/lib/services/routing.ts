@@ -1,26 +1,69 @@
 import type { LngLat, Place, Route } from '#lib/types.ts';
 
+/** What riders see when no real route could be found. */
+export const NO_REAL_ROUTE = "Couldn't get a real route, try again";
+
+/**
+ * Routing is down (or the server sent back the made-up demo route because
+ * OneMap and OpenRouteService both failed). The message is fit to show riders.
+ */
+export class NoRealRouteError extends Error {
+	constructor() {
+		super(NO_REAL_ROUTE);
+	}
+}
+
+/**
+ * The server falls back to a made-up demo route when OneMap and OpenRouteService
+ * both fail. That's handy on a dev machine with no API keys, but on the live site
+ * a rider must never be sent down a fake line, so it counts as a failure there.
+ */
+const allowDemo = import.meta.env.DEV;
+const isReal = (r: Route) => allowDemo || r.source !== 'mock';
+
 async function post<T>(body: object): Promise<T> {
-	const res = await fetch('/api/route', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(body)
-	});
-	if (!res.ok) throw new Error(`Routing failed (${res.status})`);
+	let res: Response;
+	try {
+		res = await fetch('/api/route', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body)
+		});
+	} catch (e) {
+		console.error('Routing request failed:', e);
+		throw new NoRealRouteError();
+	}
+	if (!res.ok) {
+		console.error(`Routing failed (${res.status})`);
+		throw new NoRealRouteError();
+	}
 	return res.json();
 }
 
 /** Ask our own server for a route. The server decides which provider to use. */
-export function fetchRoute(from: Place, to: Place): Promise<Route> {
-	return post({ from, to });
+export async function fetchRoute(from: Place, to: Place): Promise<Route> {
+	const route = await post<Route>({ from, to });
+	if (!isReal(route)) throw new NoRealRouteError();
+	return route;
 }
 
 /**
  * Up to 3 different routes to choose from (often just 1 for short trips).
  * `avoid` lists spots (e.g. a reported closure) the routes should steer clear of.
  */
-export function fetchRouteOptions(from: Place, to: Place, avoid: LngLat[] = []): Promise<Route[]> {
-	return post({ from, to, alternatives: true, avoid });
+export async function fetchRouteOptions(
+	from: Place,
+	to: Place,
+	avoid: LngLat[] = []
+): Promise<Route[]> {
+	const routes = (await post<Route[]>({ from, to, alternatives: true, avoid })).filter(isReal);
+	if (!routes.length) throw new NoRealRouteError();
+	return routes;
+}
+
+/** The message to show for a failed routing call: the "no real route" one, or `fallback`. */
+export function routingError(e: unknown, fallback: string) {
+	return e instanceof NoRealRouteError ? e.message : fallback;
 }
 
 /** Order routes by least riding on roads, unknowns last; ties keep the original order. */
