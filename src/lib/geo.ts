@@ -133,3 +133,34 @@ export function formatDuration(s: number): string {
 	if (min < 60) return `${min} min`;
 	return `${Math.floor(min / 60)} h ${min % 60} min`;
 }
+
+/**
+ * Fit a route line into the 100 × 50 box RouteThumb draws, as an SVG path.
+ * Longitude is scaled by cos(latitude) so Singapore routes keep their shape.
+ */
+export function routeToThumbPath(line: LngLat[], width = 100, height = 50, pad = 10): string {
+	if (line.length === 0) return `M${width / 2} ${height / 2} L${width / 2} ${height / 2}`;
+	const latScale = Math.cos((line[0][1] * Math.PI) / 180);
+	const xs = line.map(([lng]) => lng * latScale);
+	const ys = line.map(([, lat]) => lat);
+	const minX = Math.min(...xs);
+	const maxX = Math.max(...xs);
+	const minY = Math.min(...ys);
+	const maxY = Math.max(...ys);
+	// One scale for both axes so the route isn't stretched.
+	const scale = Math.min(
+		(width - pad * 2) / Math.max(maxX - minX, 1e-9),
+		(height - pad * 2) / Math.max(maxY - minY, 1e-9)
+	);
+	const offX = (width - (maxX - minX) * scale) / 2;
+	const offY = (height - (maxY - minY) * scale) / 2;
+	const point = (i: number) =>
+		`${(offX + (xs[i] - minX) * scale).toFixed(1)} ${(offY + (maxY - ys[i]) * scale).toFixed(1)}`;
+	// Keep at most ~60 vertices so the stored path string stays small.
+	const stride = Math.max(1, Math.floor(line.length / 60));
+	const pts: string[] = [];
+	for (let i = 0; i < line.length; i += stride) pts.push(point(i));
+	const last = line.length - 1;
+	if (last % stride !== 0) pts.push(point(last));
+	return 'M' + pts.join(' L');
+}

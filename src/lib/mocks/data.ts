@@ -2,21 +2,9 @@
  * Sample content for every screen, taken from the iteration 2 sketches.
  * Replace with real data (API / database) later — screens only depend on these shapes.
  */
-import type { LngLat } from '#lib/types.ts';
+import type { FeedPost, LngLat } from '#lib/types.ts';
 
-export interface FeedPost {
-	id: string;
-	author: string;
-	from: string;
-	to: string;
-	km: number;
-	minutes: number;
-	rating: number;
-	ratingCount: number;
-	comments: number;
-	/** route drawn in the thumbnail, SVG path in a 100 × 50 box */
-	path: string;
-}
+export type { FeedPost };
 
 export const FEED: FeedPost[] = [
 	{

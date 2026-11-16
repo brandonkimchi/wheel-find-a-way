@@ -27,7 +27,7 @@
 
 	const menu = [
 		{ label: 'Friends and Followers', icon: UserCheck, onclick: soon },
-		{ label: 'Saved routes', icon: Route, onclick: soon },
+		{ label: 'Saved routes', icon: Route, onclick: () => goto(resolve('/profile/saved')) },
 		{ label: 'Plan a route', icon: ClipboardList, onclick: () => goto(resolve('/map')) },
 		{ label: 'Reported hazards', icon: TriangleAlert, onclick: soon },
 		{ label: 'My reviews', icon: Star, onclick: soon },

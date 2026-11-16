@@ -44,3 +44,37 @@ export interface BikeParking {
 	/** whether the parking is sheltered from rain */
 	sheltered: boolean;
 }
+
+/** A ride someone finished, shown as a card on the home feed. */
+export interface FeedPost {
+	id: string;
+	author: string;
+	from: string;
+	to: string;
+	km: number;
+	minutes: number;
+	/** average rating, 0 when nobody has rated it yet */
+	rating: number;
+	ratingCount: number;
+	comments: number;
+	/** route drawn in the thumbnail, SVG path in a 100 × 50 box */
+	path: string;
+	/** when the ride was finished (undefined for sample posts) */
+	createdAt?: string;
+	/** the signed-in user's own rating, if any */
+	myRating?: number;
+	/** bookmarked by the signed-in user */
+	saved?: boolean;
+	/** built-in sample post, not a database row — social actions are disabled */
+	sample?: boolean;
+}
+
+/** A comment under a ride on the feed. */
+export interface RideComment {
+	id: string;
+	author: string;
+	/** written by the signed-in user */
+	mine: boolean;
+	body: string;
+	createdAt: string;
+}

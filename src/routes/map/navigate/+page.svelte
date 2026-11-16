@@ -14,6 +14,7 @@
 	import { DEFAULT_ORIGIN, PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
 	import { fetchRoute } from '#lib/services/routing.ts';
 	import { fetchBikeParking } from '#lib/services/bikeParking.ts';
+	import { saveRide } from '#lib/services/feed.ts';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import { maneuverIcon } from '#lib/map/maneuverIcon.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
@@ -143,9 +144,15 @@
 		if (SIMULATE) location.startMock(mapView.route.coordinates);
 	}
 
-	/** End the ride and return to the planned-route view. */
+	/** End the ride, post it to the feed (when signed in), and return to the planned-route view. */
 	function endNavigation() {
+		const ridden = mapView.route;
 		mapView.stopNavigation();
+		if (ridden) {
+			saveRide(ridden).then((saved) => {
+				if (saved) toast.show('Ride saved to your feed');
+			});
+		}
 		if (SIMULATE) {
 			location.stop();
 			location.startGps();
