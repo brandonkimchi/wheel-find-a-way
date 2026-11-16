@@ -1,5 +1,5 @@
 import { json, error } from '@sveltejs/kit';
-import { LTA_KEY } from '$app/env/private';
+import { LTA_ACCOUNT_KEY } from '$app/env/private';
 import { distance } from '#lib/geo.ts';
 import type { BikeParking, LngLat } from '#lib/types.ts';
 import type { RequestHandler } from './$types';
@@ -12,11 +12,11 @@ const MAX_SPOTS = 10;
  *
  * Proxies the LTA DataMall Bicycle Parking dataset so the AccountKey never
  * reaches the browser (and to avoid CORS). Falls back to mock spots around the
- * requested point when LTA_KEY is unset or the upstream call fails, so the
+ * requested point when LTA_ACCOUNT_KEY is unset or the upstream call fails, so the
  * feature is demoable offline.
  *
  * LTA endpoint: GET .../ltaodataservice/BicycleParkingv2?Lat=&Long=&Dist=
- * Header: AccountKey: <LTA_KEY>
+ * Header: AccountKey: <LTA_ACCOUNT_KEY>
  */
 export const GET: RequestHandler = async ({ url, fetch }) => {
 	const lat = Number(url.searchParams.get('lat'));
@@ -26,10 +26,10 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 		error(400, 'Expected ?lat=&lng= query params');
 	}
 
-	if (!LTA_KEY) return json(mockParking([lng, lat]));
+	if (!LTA_ACCOUNT_KEY) return json(mockParking([lng, lat]));
 
 	try {
-		return json(await ltaBicycleParking(lat, lng, dist, LTA_KEY, fetch));
+		return json(await ltaBicycleParking(lat, lng, dist, LTA_ACCOUNT_KEY, fetch));
 	} catch (e) {
 		console.error('LTA bike-parking failed, falling back to mock:', e);
 		return json(mockParking([lng, lat]));

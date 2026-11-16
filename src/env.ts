@@ -10,7 +10,7 @@ export const variables = defineEnvVars({
 		// returning undefined makes it optional
 		schema: (value) => value || undefined
 	},
-	ONEMAP_KEY: {
+	ONEMAP_TOKEN: {
 		description:
 			'OneMap API token (JWT) for real Singapore cycling routes. Expires after ~3 days; prefer ONEMAP_EMAIL + ONEMAP_PASSWORD. Leave unset to use the mock router.',
 		schema: (value) => value || undefined
@@ -24,7 +24,7 @@ export const variables = defineEnvVars({
 		description: 'OneMap account password. Used with ONEMAP_EMAIL.',
 		schema: (value) => value || undefined
 	},
-	LTA_KEY: {
+	LTA_ACCOUNT_KEY: {
 		description:
 			'LTA DataMall AccountKey for the Bicycle Parking dataset. Leave unset to use mock parking spots.',
 		schema: (value) => value || undefined

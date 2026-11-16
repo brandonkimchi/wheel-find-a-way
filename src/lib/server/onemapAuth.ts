@@ -3,7 +3,7 @@
  *
  * Tokens from POST /api/auth/post/getToken {email, password} expire after ~3 days.
  * With an email + password we log in ourselves, cache the token in memory and
- * renew it shortly before it expires. A pasted ONEMAP_KEY is the fallback.
+ * renew it shortly before it expires. A pasted ONEMAP_TOKEN is the fallback.
  */
 const TOKEN_URL = 'https://www.onemap.gov.sg/api/auth/post/getToken';
 
@@ -41,7 +41,7 @@ export async function getOneMapToken(creds: OneMapCredentials, fetch: typeof glo
 			return await login(creds.email, creds.password, fetch);
 		} catch (e) {
 			if (!creds.token) throw e;
-			console.warn('OneMap login failed, using ONEMAP_KEY instead:', (e as Error).message);
+			console.warn('OneMap login failed, using ONEMAP_TOKEN instead:', (e as Error).message);
 		}
 	}
 	if (creds.token) return creds.token;
