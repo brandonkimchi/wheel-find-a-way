@@ -88,7 +88,7 @@
 		}
 	}
 
-	function setPref(key: 'showParking' | 'avoidRoads', on: boolean) {
+	function setPref(key: 'showParking' | 'avoidRoads' | 'autoRecord', on: boolean) {
 		navSettings[key] = on;
 		navSettings.save();
 	}
@@ -217,6 +217,18 @@
 						role="switch"
 						checked={navSettings.avoidRoads}
 						onchange={(e) => setPref('avoidRoads', e.currentTarget.checked)}
+					/>
+				</label>
+				<label class="setting">
+					<span>
+						Record route
+						<small>Start recording the ride automatically when navigation starts</small>
+					</span>
+					<input
+						type="checkbox"
+						role="switch"
+						checked={navSettings.autoRecord}
+						onchange={(e) => setPref('autoRecord', e.currentTarget.checked)}
 					/>
 				</label>
 			</section>

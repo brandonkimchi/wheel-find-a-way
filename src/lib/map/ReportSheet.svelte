@@ -70,10 +70,17 @@
 				active: true
 			});
 			// Wrong type or wrong spot? One tap takes it back before anyone acts on it.
-			toast.show('Reported. Other riders will see this.', 8000, {
-				label: 'Undo',
-				onclick: () => undo(id)
-			});
+			// If Navigate picked the report up for its reroute card (it clears
+			// justReported when it does), the card offers Undo instead, and the toast
+			// waits until Reroute / Keep going is chosen.
+			setTimeout(() => {
+				if (hazards.justReported?.id !== id) return;
+				hazards.justReported = null;
+				toast.show('Reported. Other riders will see this.', 8000, {
+					label: 'Undo',
+					onclick: () => undo(id)
+				});
+			}, 0);
 		} catch (e) {
 			console.error('Report failed:', e);
 			toast.show('Could not send the report');

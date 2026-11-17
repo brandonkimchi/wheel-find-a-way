@@ -2,7 +2,14 @@ import { json, error } from '@sveltejs/kit';
 import { ORS_API_KEY, ONEMAP_TOKEN, ONEMAP_EMAIL, ONEMAP_PASSWORD } from '$app/env/private';
 import { mockRoute } from '#lib/mocks/mockRoute.ts';
 import { getOneMapToken, hasOneMapCredentials } from '#lib/server/onemapAuth.ts';
-import { decodePolyline, distance, distanceToLine, lineOverlap, nearestIndex } from '#lib/geo.ts';
+import {
+	decodePolyline,
+	distance,
+	distanceToLine,
+	lineOverlap,
+	nearestIndex,
+	pointAhead
+} from '#lib/geo.ts';
 import type { LngLat, Maneuver, Place, Route, RouteStep } from '#lib/types.ts';
 import type { RequestHandler } from './$types';
 
@@ -73,9 +80,15 @@ async function tryOneMap(from: Place, to: Place, fetch: typeof globalThis.fetch)
 
 /**
  * Up to 3 different routes: OneMap first, then ORS alternatives that aren't near-copies.
- * With `avoid`, ORS is asked to route around those spots and any route (OneMap's
- * included — it can't avoid areas) that still passes one is dropped. If nothing
- * avoids them all, the unfiltered options come back rather than none.
+ *
+ * With `avoid` (a reported closure to steer around), ORS is asked to route around
+ * each spot and only routes that keep clear count. Avoidance is judged BEFORE
+ * near-copies are dropped: a detour that leaves the main route for 200 m and
+ * rejoins it is mostly identical to it, but it is exactly what the rider wants.
+ * If nothing is clear, the spots are pushed further along the way and the fence
+ * widened, because a fence on the very stretch the rider stands on makes ORS
+ * give up ("route could not be found"). If still nothing, the normal options
+ * come back rather than none.
  */
 async function routeOptions(
 	from: Place,
@@ -83,29 +96,57 @@ async function routeOptions(
 	fetch: typeof globalThis.fetch,
 	avoid: LngLat[] = []
 ) {
-	const orsOptions = (fenceM: number) =>
+	const orsOptions = (spots: LngLat[], fenceM: number) =>
 		ORS_API_KEY
-			? openRouteService(from, to, ORS_API_KEY, fetch, true, avoid, fenceM).catch((e) => {
+			? openRouteService(from, to, ORS_API_KEY, fetch, true, spots, fenceM).catch((e) => {
 					console.error('OpenRouteService alternatives failed:', e);
 					return [] as Route[];
 				})
 			: Promise.resolve([] as Route[]);
 
-	const [main, ors] = await Promise.all([tryOneMap(from, to, fetch), orsOptions(AVOID_M * 2)]);
-	let all = main ? [main, ...ors.filter((r) => overlap(r, main) < 0.8)] : ors;
-	let clear = avoid.length ? all.filter((r) => avoids(r, avoid)) : all;
+	const [main, ors] = await Promise.all([
+		tryOneMap(from, to, fetch),
+		orsOptions(avoid, AVOID_M * 2)
+	]);
+	const candidates = main ? [main, ...ors] : ors;
+	if (!avoid.length) return finish(dedupe(candidates), from, to);
 
-	// Nothing steers clear with a small fence (the router skirts just past it)?
-	// Try once more with a much wider one so it has to pick another street.
-	if (avoid.length && !clear.length && ORS_API_KEY) {
-		const wider = await orsOptions(AVOID_M * 6);
-		const extra = wider.filter((r) => avoids(r, avoid) && all.every((o) => overlap(r, o) < 0.8));
-		all = [...all, ...extra];
-		clear = extra;
+	let clear = candidates.filter((r) => avoids(r, avoid));
+	if (!clear.length && ORS_API_KEY) {
+		// Long road edges (campus roads, expressway-side paths) swallow the rider's own
+		// segment: keep pushing the fence along the way until ORS can leave it.
+		const along = (metres: number) =>
+			main ? avoid.map((p) => pointAhead(main.coordinates, p, metres)) : avoid;
+		const attempts: [LngLat[], number][] = [
+			[along(70), AVOID_M * 2],
+			[along(70), AVOID_M * 6],
+			[along(170), AVOID_M * 2],
+			[along(300), AVOID_M * 2]
+		];
+		for (const [spots, fenceM] of attempts) {
+			const more = await orsOptions(spots, fenceM);
+			clear = more.filter((r) => avoids(r, spots));
+			if (clear.length) break;
+		}
 	}
+	if (!clear.length) return finish(dedupe(candidates), from, to);
+	return finish(
+		dedupe(clear).map((r) => ({ ...r, detour: true })),
+		from,
+		to
+	);
+}
 
-	const routes = clear.length ? clear : all;
+/** At most 3 routes, or the mock route when there are none at all. */
+function finish(routes: Route[], from: Place, to: Place): Route[] {
 	return routes.length ? routes.slice(0, 3) : [mockRoute(from, to)];
+}
+
+/** Drop routes that mostly retrace one already kept (first one wins). */
+function dedupe(routes: Route[]): Route[] {
+	const kept: Route[] = [];
+	for (const r of routes) if (kept.every((k) => overlap(r, k) < 0.8)) kept.push(r);
+	return kept;
 }
 
 /** Share (0–1) of route `a` that runs within ~30 m of route `b`. */

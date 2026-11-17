@@ -32,6 +32,8 @@ export interface Route {
 	source: 'mock' | 'openrouteservice' | 'onemap' | 'saved';
 	/** fraction (0–1) of the distance on roads rather than paths/cycleways, if the provider says */
 	roadShare?: number;
+	/** true when this route was planned to steer clear of the spots the request asked to avoid */
+	detour?: boolean;
 }
 
 /** A bike-parking location near a point, from the LTA DataMall Bicycle Parking dataset. */
