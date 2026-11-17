@@ -10,6 +10,8 @@ interface Settings {
 	showParking: boolean;
 	/** rank route choices by least riding on roads (prefer park connectors) */
 	avoidRoads: boolean;
+	/** start a ride recording automatically when navigation starts */
+	autoRecord: boolean;
 	/**
 	 * Development only: the rider starts at the demo origin and every ride is
 	 * replayed as fake GPS, so navigation can be demoed and recorded from a chair.
@@ -22,6 +24,7 @@ interface Settings {
 const DEFAULTS: Settings = {
 	showParking: true,
 	avoidRoads: false,
+	autoRecord: false,
 	simulate: false,
 	devUnlocked: false
 };
@@ -38,6 +41,7 @@ class NavSettings {
 	#initial = load();
 	showParking = $state(this.#initial.showParking);
 	avoidRoads = $state(this.#initial.avoidRoads);
+	autoRecord = $state(this.#initial.autoRecord);
 	/** only ever true in dev builds; a production build ignores the stored value */
 	simulate = $state(import.meta.env.DEV && this.#initial.simulate);
 	devUnlocked = $state(import.meta.env.DEV && this.#initial.devUnlocked);
@@ -49,6 +53,7 @@ class NavSettings {
 				JSON.stringify({
 					showParking: this.showParking,
 					avoidRoads: this.avoidRoads,
+					autoRecord: this.autoRecord,
 					simulate: this.simulate,
 					devUnlocked: this.devUnlocked
 				})

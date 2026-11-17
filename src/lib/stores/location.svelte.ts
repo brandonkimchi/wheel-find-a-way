@@ -110,7 +110,8 @@ class Location {
 		);
 	}
 	/** Mock replay speed-up, e.g. 4 = four times real speed. */
-	playbackRate = $state(4);
+	// TEMP: 12 = 3× the usual 4 for the video recording; set back to 4 afterwards
+	playbackRate = $state(24);
 
 	/**
 	 * Reasons the simulated rider is standing still (a report sheet, a reroute

@@ -55,6 +55,7 @@
 	} from '#lib/geo.ts';
 	import {
 		answerHazard,
+		deleteHazard,
 		hazardsOnRoute,
 		kindLabel,
 		OBSTRUCTION_KINDS,
@@ -211,9 +212,8 @@
 						blocking.map((h) => avoidSpot(offered[0].coordinates, h, from.coord))
 					);
 					for (const d of detours) {
-						const clear = hazardsOnRoute(d.coordinates, blocking).length === 0;
 						const fresh = offered.every((o) => lineOverlap(d.coordinates, o.coordinates) < 0.8);
-						if (clear && fresh) offered.push(d);
+						if (d.detour && fresh) offered.push(d);
 					}
 					if (!offered.some((r) => blockingCount(r) === 0)) {
 						toast.show('No route avoids the reported hazards — they are marked in red', 3500);
@@ -414,6 +414,11 @@
 		mapView.startNavigation();
 		dismissed.clear();
 		obstruction = null;
+		// "Record route" setting: the ride records itself from the moment you start.
+		if (navSettings.autoRecord && !ride.recording) {
+			ride.start();
+			toast.show('Recording your ride');
+		}
 		// Fresh reports along the whole route, so the warning doesn't rely on what
 		// happened to be loaded when the map opened.
 		hazards.loadFor(mapView.route.coordinates);
@@ -527,8 +532,28 @@
 	});
 
 	function ignoreObstruction() {
-		if (obstruction) dismissed.add(obstruction.id);
+		const h = obstruction;
+		if (h) dismissed.add(h.id);
 		obstruction = null;
+		// Your own report, kept: now the usual confirmation with a chance to undo.
+		if (h && h.user_id === auth.user?.id) {
+			toast.show('Reported. Other riders will see this.', 8000, {
+				label: 'Undo',
+				onclick: () => undoReported(h)
+			});
+		}
+	}
+
+	/** Take back the report you just made (Undo on the toast after Reroute / Keep going). */
+	async function undoReported(h: Hazard) {
+		try {
+			await deleteHazard(h.id);
+			hazards.withdrawn(h.id);
+			toast.show('Report removed');
+		} catch (e) {
+			console.error('Undo failed:', e);
+			toast.show('Could not remove the report — delete it under Profile → Reported hazards', 4000);
+		}
 	}
 
 	/** Re-plan from here to the destination, steering around the obstruction. */
@@ -547,9 +572,11 @@
 			const detour = ordered[0];
 			dismissed.add(h.id);
 			obstruction = null;
-			if (hazardsOnRoute(detour.coordinates, [h]).length > 0) {
+			if (!detour.detour) {
 				// Every option still goes past it: keep the current route rather than
-				// swap to one that is no better.
+				// swap to one that is no better. (The server flags routes that steered
+				// clear; measuring here would fail, since a report made where the rider
+				// stands is at 0 m from any route that starts there.)
 				toast.show('No detour found — every route goes past it. Ride carefully.', 3500);
 				return;
 			}
@@ -558,7 +585,11 @@
 			mapView.progressIndex = 0;
 			hazards.loadFor(detour.coordinates);
 			if (navSettings.simulate && mapView.navigating) location.startMock(detour.coordinates);
-			toast.show(`Rerouted · ${formatDistance(detour.distance)} to ${route.to.name}`, 3000);
+			toast.show(
+				`Rerouted · ${formatDistance(detour.distance)} to ${route.to.name}`,
+				ownReport ? 8000 : 3000,
+				ownReport ? { label: 'Undo report', onclick: () => undoReported(h) } : null
+			);
 		} catch (e) {
 			console.error('Bypass failed:', e);
 			toast.show(routingError(e, 'Could not find a way around — try again'));
@@ -751,6 +782,21 @@
 				role="switch"
 				checked={navSettings.avoidRoads}
 				onchange={(e) => setAvoidRoads(e.currentTarget.checked)}
+			/>
+		</label>
+		<label class="setting">
+			<span>
+				Record route
+				<small>Start recording the ride automatically when navigation starts</small>
+			</span>
+			<input
+				type="checkbox"
+				role="switch"
+				checked={navSettings.autoRecord}
+				onchange={(e) => {
+					navSettings.autoRecord = e.currentTarget.checked;
+					navSettings.save();
+				}}
 			/>
 		</label>
 		<Button block variant="secondary" onclick={() => (showSettings = false)}>Done</Button>
