@@ -378,7 +378,7 @@
 
 	$effect(() => {
 		const p = location.position;
-		if (!mapView.navigating || !p || asking || thanked) return;
+		if (!mapView.navigating || !p || asking || thanked || obstruction) return;
 		const near = hazards.list.find(
 			(h) =>
 				h.user_id !== auth.user?.id &&
@@ -396,9 +396,21 @@
 		const h = asking;
 		if (!h) return;
 		asking = null;
-		thanked = true;
-		setTimeout(() => (thanked = false), 2500);
 		hazards.markAnswered(h.id);
+		const line = mapView.route?.coordinates;
+		if (stillThere && line && hazardsOnRoute(line, [h]).length) {
+			// Still blocking the way you're riding: offer to go around it.
+			confirmed = true;
+			obstructionAhead = Math.max(
+				0,
+				cumulative(line)[nearestIndex(line, [h.lng, h.lat])] -
+					cumulative(line)[mapView.progressIndex]
+			);
+			obstruction = h;
+		} else {
+			thanked = true;
+			setTimeout(() => (thanked = false), 2500);
+		}
 		try {
 			await answerHazard(h.id, stillThere);
 			// "No" may take it off the map
@@ -475,6 +487,10 @@
 	const AVOID_BEHIND_M = 20;
 	/** the obstruction we're warning about right now */
 	let obstruction = $state<Hazard | null>(null);
+	/** how far ahead along the route it was when the card came up (metres) */
+	let obstructionAhead = $state(0);
+	/** the card came from answering "Yes, still there" */
+	let confirmed = $state(false);
 	let bypassing = $state(false);
 	/** obstructions the rider chose to ignore this ride */
 	// plain Set on purpose: bookkeeping only, nothing on screen depends on it
@@ -490,17 +506,17 @@
 		const line = route.coordinates;
 		if (line.length < 2) return;
 		const cum = cumulative(line);
+		const aheadOf = (h: Hazard) => cum[nearestIndex(line, [h.lng, h.lat])] - cum[from];
 		const next = hazardsOnRoute(line, hazards.list).find((h) => {
 			if (!OBSTRUCTION_KINDS.has(h.kind) || dismissed.has(h.id)) return false;
 			// your own report: you already know it's there
 			if (h.user_id === auth.user?.id) return false;
-			const at = nearestIndex(line, [h.lng, h.lat]);
-			const ahead = cum[at] - cum[from];
+			const ahead = aheadOf(h);
 			return ahead >= -AVOID_BEHIND_M && ahead <= WARN_AHEAD_M;
 		});
 		if (next) {
 			obstruction = next;
-			asked.add(next.id); // the banner replaces the "still there?" question
+			obstructionAhead = Math.max(0, aheadOf(next));
 		}
 	});
 
@@ -512,7 +528,10 @@
 		const own = hazards.justReported;
 		if (!own || !mapView.route || obstruction) return;
 		hazards.justReported = null;
-		if (OBSTRUCTION_KINDS.has(own.kind) && !dismissed.has(own.id)) obstruction = own;
+		if (OBSTRUCTION_KINDS.has(own.kind) && !dismissed.has(own.id)) {
+			obstruction = own;
+			ownReport = true;
+		}
 	});
 
 	/** Undo on the report toast takes the prompt away with it. */
@@ -521,7 +540,15 @@
 		if (gone && obstruction?.id === gone) obstruction = null;
 	});
 
-	const ownReport = $derived(!!obstruction && obstruction.user_id === auth.user?.id);
+	/** the card is about the report you just made (so Keep going / Reroute offer Undo) */
+	let ownReport = $state(false);
+
+	$effect(() => {
+		if (!obstruction) {
+			confirmed = false;
+			ownReport = false;
+		}
+	});
 
 	// While a card waits for an answer (reroute? still there?), a simulated rider
 	// stands still so the choice can be made calmly. Released when the page leaves.
@@ -533,10 +560,11 @@
 
 	function ignoreObstruction() {
 		const h = obstruction;
+		const justReported = ownReport;
 		if (h) dismissed.add(h.id);
 		obstruction = null;
 		// Your own report, kept: now the usual confirmation with a chance to undo.
-		if (h && h.user_id === auth.user?.id) {
+		if (h && justReported) {
 			toast.show('Reported. Other riders will see this.', 8000, {
 				label: 'Undo',
 				onclick: () => undoReported(h)
@@ -560,6 +588,7 @@
 	async function bypass() {
 		const h = obstruction;
 		const route = mapView.route;
+		const justReported = ownReport;
 		if (!h || !route) return;
 		bypassing = true;
 		try {
@@ -578,8 +607,11 @@
 				// clear; measuring here would fail, since a report made where the rider
 				// stands is at 0 m from any route that starts there.)
 				toast.show('No detour found — every route goes past it. Ride carefully.', 3500);
+				// (Riding past it after all, so "Is it still there?" can still come up.)
 				return;
 			}
+			asked.add(h.id); // off the new route, so don't ask if it's still there
+			if (asking?.id === h.id) asking = null;
 			// Keep navigating on the new line from where the rider is now.
 			mapView.setRoute(detour, false);
 			mapView.progressIndex = 0;
@@ -587,8 +619,8 @@
 			if (navSettings.simulate && mapView.navigating) location.startMock(detour.coordinates);
 			toast.show(
 				`Rerouted · ${formatDistance(detour.distance)} to ${route.to.name}`,
-				ownReport ? 8000 : 3000,
-				ownReport ? { label: 'Undo report', onclick: () => undoReported(h) } : null
+				justReported ? 8000 : 3000,
+				justReported ? { label: 'Undo report', onclick: () => undoReported(h) } : null
 			);
 		} catch (e) {
 			console.error('Bypass failed:', e);
@@ -659,22 +691,24 @@
 			{#if ownReport}
 				{kindLabel(obstruction.kind)} reported — reroute around it?
 			{:else}
-				{kindLabel(obstruction.kind)} ahead on your route
+				{kindLabel(obstruction.kind)}
+				{obstructionAhead < 30 ? 'just ahead' : `${formatDistance(obstructionAhead)} ahead`} — reroute
+				or keep going?
 			{/if}
 		</p>
 		<p class="ask-desc">
 			{obstruction.description ||
-				(ownReport
-					? 'Thanks — other riders will see this.'
-					: 'Another rider reported the path is blocked.')}
+				(confirmed
+					? 'Thanks for confirming.'
+					: ownReport
+						? 'Thanks — other riders will see this.'
+						: 'Another rider reported the way is blocked.')}
 		</p>
 		<div class="ask-buttons">
 			<button type="button" class="primary" disabled={bypassing} onclick={bypass}>
-				{bypassing ? 'Finding a way around…' : ownReport ? 'Reroute' : 'Bypass'}
+				{bypassing ? 'Finding a way around…' : 'Reroute'}
 			</button>
-			<button type="button" disabled={bypassing} onclick={ignoreObstruction}>
-				{ownReport ? 'Keep going' : 'Ignore'}
-			</button>
+			<button type="button" disabled={bypassing} onclick={ignoreObstruction}>Keep going</button>
 		</div>
 	</div>
 {:else if asking}
