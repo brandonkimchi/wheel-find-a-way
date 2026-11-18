@@ -24,6 +24,7 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { Protocol, PMTiles } from 'pmtiles';
 	import { Compass, Navigation, TriangleAlert } from '@lucide/svelte';
+	import HazardCard from './HazardCard.svelte';
 	import ReportSheet from './ReportSheet.svelte';
 	import { buildBasemapLayers } from './mapStyles.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
@@ -31,7 +32,7 @@
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { kindLabel } from '#lib/services/hazards.ts';
+	import { kindLabel, type Hazard } from '#lib/services/hazards.ts';
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
 	import { createNavMarkerElement } from './userMarker.ts';
@@ -504,6 +505,9 @@
 		if (mapReady && auth.user) loadHazards();
 	});
 
+	/** the hazard pin you tapped: its card shows the photo and details */
+	let viewingHazard = $state<Hazard | null>(null);
+
 	let hazardMarkers: Marker[] = [];
 	$effect(() => {
 		if (!mapReady || !map) return;
@@ -516,10 +520,10 @@
 			const label = h.kind === 'hazard' ? 'Hazard Reported' : kindLabel(h.kind);
 			el.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span></span>`;
 			el.querySelector('span')!.textContent = label;
-			el.setAttribute('aria-label', h.description ? `${label}: ${h.description}` : label);
+			el.setAttribute('aria-label', `${label}, show details`);
 			el.addEventListener('click', (e) => {
 				e.stopPropagation();
-				toast.show(h.description ? `${label}: ${h.description}` : label, 3500);
+				viewingHazard = h;
 			});
 			hazardMarkers.push(
 				new Marker({ element: el, anchor: 'left', offset: [6, 0] })
@@ -655,6 +659,10 @@
 		bind:open={reportOpen}
 		at={() => location.position ?? (map ? map.getCenter().toArray() : null)}
 	/>
+
+	{#if viewingHazard}
+		<HazardCard hazard={viewingHazard} onclose={() => (viewingHazard = null)} />
+	{/if}
 </div>
 
 <style>

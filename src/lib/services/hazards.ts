@@ -10,24 +10,36 @@ import type { LngLat } from '#lib/types.ts';
 export type HazardKind =
 	'hazard' | 'closure' | 'construction' | 'map_issue' | 'bad_weather' | 'other';
 
-/** The six report types from the sketch, in its order. */
-export const HAZARD_KINDS: { kind: HazardKind; label: string; icon: typeof TriangleAlert }[] = [
+type KindInfo = { kind: HazardKind; label: string; icon: typeof TriangleAlert };
+
+/**
+ * The report types offered in the Report sheet, in the sketch's order. Bad Weather
+ * was dropped after usability testing (riders won't report rain, and it isn't tied
+ * to one spot); old weather reports still show until they expire.
+ */
+export const HAZARD_KINDS: KindInfo[] = [
 	{ kind: 'hazard', label: 'Hazard', icon: TriangleAlert },
 	{ kind: 'closure', label: 'Closure', icon: Ban },
 	{ kind: 'construction', label: 'Construction', icon: Construction },
 	{ kind: 'map_issue', label: 'Map Issue', icon: MapPinOff },
-	{ kind: 'bad_weather', label: 'Bad Weather', icon: CloudRain },
 	{ kind: 'other', label: 'Others', icon: Ellipsis }
 ];
 
-export const kindLabel = (kind: HazardKind) =>
-	HAZARD_KINDS.find((k) => k.kind === kind)?.label ?? 'Hazard';
+const RETIRED_KINDS: KindInfo[] = [{ kind: 'bad_weather', label: 'Bad Weather', icon: CloudRain }];
+
+/** Label and icon for any kind, including retired ones on old reports. */
+export const kindInfo = (kind: HazardKind): KindInfo =>
+	[...HAZARD_KINDS, ...RETIRED_KINDS].find((k) => k.kind === kind) ?? HAZARD_KINDS[0];
+
+export const kindLabel = (kind: HazardKind) => kindInfo(kind).label;
 
 export interface Hazard {
 	id: string;
 	user_id: string;
 	kind: HazardKind;
 	description: string;
+	/** photo of the hazard (supabase/13_hazard_photos.sql); null on reports made before photos */
+	photo_url?: string | null;
 	lng: number;
 	lat: number;
 	created_at: string;
@@ -81,15 +93,51 @@ export async function answeredIds(): Promise<Set<string>> {
 	return new Set(data.map((r) => r.hazard_id as string));
 }
 
-/** Send a report; returns its id so it can be undone right away. */
-export async function reportHazard(kind: HazardKind, description: string, at: LngLat) {
+const PHOTO_BUCKET = 'hazard-photos';
+/** longest side of an uploaded hazard photo, in pixels */
+const PHOTO_PX = 1280;
+
+/** Shrink a camera photo (often 4000+ px and several MB) to a JPEG of at most PHOTO_PX. */
+async function shrinkPhoto(file: File): Promise<Blob> {
+	const img = await createImageBitmap(file);
+	const scale = Math.min(1, PHOTO_PX / Math.max(img.width, img.height));
+	const canvas = document.createElement('canvas');
+	canvas.width = Math.round(img.width * scale);
+	canvas.height = Math.round(img.height * scale);
+	canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+	img.close();
+	return new Promise((resolve, reject) =>
+		canvas.toBlob(
+			(b) => (b ? resolve(b) : reject(new Error('Could not read that photo'))),
+			'image/jpeg',
+			0.8
+		)
+	);
+}
+
+/** The storage path inside a photo's public URL, e.g. "<user id>/<file>.jpg". */
+const photoPath = (url: string) => url.split(`/${PHOTO_BUCKET}/`)[1];
+
+/** Send a report with its photo; returns the new id (for Undo) and the photo's URL. */
+export async function reportHazard(kind: HazardKind, description: string, at: LngLat, photo: File) {
+	const blob = await shrinkPhoto(photo);
+	const path = `${me()}/${crypto.randomUUID()}.jpg`;
+	const bucket = db().storage.from(PHOTO_BUCKET);
+	const upload = await bucket.upload(path, blob, { contentType: 'image/jpeg' });
+	if (upload.error) throw upload.error;
+	const photo_url = bucket.getPublicUrl(path).data.publicUrl;
+
 	const { data, error } = await db()
 		.from('hazards')
-		.insert({ kind, description: description.trim(), lng: at[0], lat: at[1] })
+		.insert({ kind, description: description.trim(), lng: at[0], lat: at[1], photo_url })
 		.select('id')
 		.single();
-	if (error) throw error;
-	return data.id as string;
+	if (error) {
+		// don't leave the photo behind when the report itself didn't save
+		await bucket.remove([path]);
+		throw error;
+	}
+	return { id: data.id as string, photo_url };
 }
 
 /** Report kinds that physically block the path and deserve a mid-ride warning. */
@@ -107,8 +155,19 @@ export async function answerHazard(id: string, stillThere: boolean) {
 }
 
 export async function deleteHazard(id: string) {
-	const { error } = await db().from('hazards').delete().eq('id', id);
+	const { data, error } = await db()
+		.from('hazards')
+		.delete()
+		.eq('id', id)
+		.select('photo_url')
+		.maybeSingle();
 	if (error) throw error;
+	// the photo goes with it; a leftover file is harmless, so don't fail the delete
+	const path = data?.photo_url && photoPath(data.photo_url);
+	if (path) {
+		const res = await db().storage.from(PHOTO_BUCKET).remove([path]);
+		if (res.error) console.error('Hazard photo not removed:', res.error);
+	}
 }
 
 /** Active hazards within `metres` of a route line (the map turns those stretches red). */
