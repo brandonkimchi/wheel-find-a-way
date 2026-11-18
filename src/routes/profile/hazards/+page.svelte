@@ -3,7 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, Trash2 } from '@lucide/svelte';
-	import { deleteHazard, HAZARD_KINDS, myHazards, type Hazard } from '#lib/services/hazards.ts';
+	import { deleteHazard, kindInfo, myHazards, type Hazard } from '#lib/services/hazards.ts';
+	import HazardPhoto from '#lib/components/HazardPhoto.svelte';
 	import LoadError from '#lib/components/LoadError.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
@@ -30,7 +31,6 @@
 			});
 	});
 
-	const kindOf = (h: Hazard) => HAZARD_KINDS.find((k) => k.kind === h.kind) ?? HAZARD_KINDS[0];
 	const when = (iso: string) =>
 		new Date(iso).toLocaleString('en-SG', {
 			day: 'numeric',
@@ -67,9 +67,15 @@
 		{:else if list}
 			<ul>
 				{#each list as h (h.id)}
-					{@const k = kindOf(h)}
+					{@const k = kindInfo(h.kind)}
 					<li>
-						<span class="kind"><k.icon size={22} /></span>
+						{#if h.photo_url}
+							<span class="thumb"
+								><HazardPhoto url={h.photo_url} label={k.label} height={56} /></span
+							>
+						{:else}
+							<span class="kind"><k.icon size={22} /></span>
+						{/if}
 						<div class="text">
 							<span class="name">{k.label}</span>
 							{#if h.description}<span class="desc">{h.description}</span>{/if}
@@ -142,6 +148,10 @@
 		place-items: center;
 		border: 1.5px solid var(--border-strong);
 		border-radius: var(--radius-sm);
+	}
+	.thumb {
+		flex: none;
+		width: 56px;
 	}
 	.text {
 		flex: 1;

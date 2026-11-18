@@ -27,6 +27,7 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import RecentItem from '#lib/components/RecentItem.svelte';
 	import Button from '#lib/components/Button.svelte';
+	import HazardPhoto from '#lib/components/HazardPhoto.svelte';
 	import { PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
 	import {
 		byFewestRoads,
@@ -704,6 +705,12 @@
 						? 'Thanks — other riders will see this.'
 						: 'Another rider reported the way is blocked.')}
 		</p>
+		<!-- someone else's report: their photo shows how bad it is (you just took your own) -->
+		{#if obstruction.photo_url && !ownReport}
+			<div class="ask-photo">
+				<HazardPhoto url={obstruction.photo_url} label={kindLabel(obstruction.kind)} />
+			</div>
+		{/if}
 		<div class="ask-buttons">
 			<button type="button" class="primary" disabled={bypassing} onclick={bypass}>
 				{bypassing ? 'Finding a way around…' : 'Reroute'}
@@ -715,6 +722,11 @@
 	<div class="hazard-ask" role="alertdialog" aria-labelledby="ask-title">
 		<p id="ask-title">Is the {kindLabel(asking.kind).toLowerCase()} still there?</p>
 		{#if asking.description}<p class="ask-desc">{asking.description}</p>{/if}
+		{#if asking.photo_url}
+			<div class="ask-photo">
+				<HazardPhoto url={asking.photo_url} label={kindLabel(asking.kind)} />
+			</div>
+		{/if}
 		<div class="ask-buttons">
 			<button type="button" onclick={() => answer(true)}>Yes</button>
 			<button type="button" onclick={() => answer(false)}>No</button>
@@ -1100,6 +1112,9 @@
 		font-weight: 400;
 		font-size: var(--fs-sm);
 		color: var(--text-muted);
+	}
+	.ask-photo {
+		margin-top: var(--sp-2);
 	}
 	.ask-buttons {
 		display: grid;

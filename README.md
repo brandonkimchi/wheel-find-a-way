@@ -56,7 +56,7 @@ In the Supabase dashboard → **SQL Editor**, run each file in `supabase/` **onc
 
 `schema.sql` → `02_routes.sql` → `03_follows.sql` → `04_hazards.sql` → `05_hazard_rule.sql` →
 `06_route_start.sql` → `07_reviews.sql` → `08_places.sql` → `09_avatars.sql` →
-`10_launch_fixes.sql` → `11_notifications.sql` → `12_route_details.sql`
+`10_launch_fixes.sql` → `11_notifications.sql` → `12_route_details.sql` → `13_hazard_photos.sql`
 
 Every table has row-level security: people can only change their own data, and private things
 (unshared routes, visit history) are only visible to their owner.
