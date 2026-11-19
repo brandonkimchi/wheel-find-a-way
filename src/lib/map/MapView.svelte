@@ -87,6 +87,10 @@
 	// The compass/recenter/Report controls float just above the bottom panel at
 	// its collapsed/default heights, and hide once the panel is swiped to full.
 	const controlsVisible = $derived(mapView.panelSnap !== 'full');
+	// Mid-ride you must always be able to report what's in front of you, so with the
+	// panel swiped up (reading the directions) Report moves to the top corner instead
+	// of hiding.
+	const reportPinned = $derived(mapView.navigating && mapView.panelSnap === 'full');
 	// Distance from the viewport bottom to the panel's top edge, in %.
 	const controlsBottom = $derived(`calc(${mapView.panelFraction * 100}% + var(--sp-3))`);
 
@@ -646,8 +650,9 @@
 	</button>
 	<button
 		class="report"
-		class:hidden={!controlsVisible}
-		style="bottom: {controlsBottom}"
+		class:hidden={!controlsVisible && !reportPinned}
+		class:pinned={reportPinned}
+		style={reportPinned ? undefined : `bottom: ${controlsBottom}`}
 		type="button"
 		onclick={() => (reportOpen = true)}
 	>
@@ -841,6 +846,13 @@
 	}
 	.report :global(svg) {
 		color: var(--warn);
+	}
+	/* navigating with the panel full: top-right, over the panel's edge (it sits above
+	   the compass, which is covered by the panel then anyway) */
+	.report.pinned {
+		top: var(--sp-3);
+		z-index: 12;
+		box-shadow: var(--shadow);
 	}
 
 	/* MapLibre controls — keep attribution but hide zoom/compass controls */

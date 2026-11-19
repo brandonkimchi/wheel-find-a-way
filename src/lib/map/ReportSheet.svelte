@@ -9,11 +9,14 @@
 	import {
 		deleteHazard,
 		HAZARD_KINDS,
+		ReportError,
 		reportHazard,
-		type HazardKind
+		type HazardKind,
+		type ReportStep
 	} from '#lib/services/hazards.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
+	import { network } from '#lib/stores/network.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import type { LngLat } from '#lib/types.ts';
 
@@ -28,13 +31,39 @@
 	let kind = $state<HazardKind | null>(null);
 	let description = $state('');
 	let sending = $state(false);
+	/** what sending is doing right now, for the button label */
+	let step = $state<ReportStep | null>(null);
+	/** why the last attempt failed, shown in the sheet (the form is kept for a retry) */
+	let failure = $state<string | null>(null);
 	let photo = $state<File | null>(null);
 	/** local preview of `photo` (an object URL, released when replaced or closed) */
 	let preview = $state<string | null>(null);
 
 	const chosen = $derived(HAZARD_KINDS.find((k) => k.kind === kind));
 
+	/** Plain-words reason a report didn't go through, and what to do about it. */
+	function explain(e: unknown): string {
+		if (!network.online) {
+			return "You're offline. Your photo and note are kept — tap Report again when you have signal.";
+		}
+		const step = e instanceof ReportError ? e.step : 'save';
+		const cause = e instanceof ReportError ? e.cause : e;
+		const message =
+			cause instanceof Error
+				? cause.message
+				: String((cause as { message?: string })?.message ?? '');
+		if (step === 'photo') return "Couldn't read that photo. Retake it and try again.";
+		if (step === 'upload') {
+			return 'The photo didn’t upload — the signal may be weak. Tap Report to try again.';
+		}
+		if (/fetch|network|load failed/i.test(message)) {
+			return "Couldn't reach the server — check your signal and tap Report again.";
+		}
+		return 'The report didn’t save. Tap Report to try again.';
+	}
+
 	function setPhoto(file: File | null) {
+		failure = null;
 		if (preview) URL.revokeObjectURL(preview);
 		photo = file;
 		preview = file ? URL.createObjectURL(file) : null;
@@ -53,6 +82,7 @@
 		kind = null;
 		description = '';
 		setPhoto(null);
+		failure = null;
 	}
 
 	function pick(k: HazardKind) {
@@ -71,11 +101,18 @@
 		if (!photo) return toast.show('Take a photo of it first');
 		if (!where) return toast.show('Waiting for your location…');
 		sending = true;
+		failure = null;
 		try {
 			// close() clears the form, so keep what was sent before calling it
 			const sentKind = kind;
 			const sentDescription = description.trim();
-			const { id, photo_url } = await reportHazard(sentKind, sentDescription, where, photo);
+			const { id, photo_url } = await reportHazard(
+				sentKind,
+				sentDescription,
+				where,
+				photo,
+				(s) => (step = s)
+			);
 			const now = new Date().toISOString();
 			close();
 			hazards.reported({
@@ -106,9 +143,11 @@
 			}, 0);
 		} catch (e) {
 			console.error('Report failed:', e);
-			toast.show('Could not send the report');
+			// keep the sheet open with the photo and note, and say what went wrong
+			failure = explain(e);
 		} finally {
 			sending = false;
+			step = null;
 		}
 	}
 
@@ -172,9 +211,18 @@
 				maxlength="280"
 				rows="3"
 				bind:value={description}></textarea>
+			{#if failure}
+				<p class="failure" role="alert">{failure}</p>
+			{/if}
 			<div class="buttons">
 				<button type="button" class="btn primary" disabled={sending || !photo} onclick={send}>
-					{sending ? 'Sending…' : 'Report'}
+					{#if !sending}
+						{failure ? 'Try again' : 'Report'}
+					{:else if step === 'save'}
+						Sending…
+					{:else}
+						Uploading photo…
+					{/if}
 				</button>
 				<button type="button" class="btn" onclick={close}>Cancel</button>
 			</div>
@@ -308,6 +356,15 @@
 		border-radius: var(--radius-sm);
 		font: inherit;
 		resize: none;
+	}
+	.failure {
+		margin: var(--sp-2) 0 0;
+		padding: var(--sp-2) var(--sp-3);
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+		color: var(--danger);
+		font-size: var(--fs-sm);
+		font-weight: 600;
 	}
 	.buttons {
 		display: grid;

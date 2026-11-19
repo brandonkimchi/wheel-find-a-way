@@ -118,15 +118,58 @@ async function shrinkPhoto(file: File): Promise<Blob> {
 /** The storage path inside a photo's public URL, e.g. "<user id>/<file>.jpg". */
 const photoPath = (url: string) => url.split(`/${PHOTO_BUCKET}/`)[1];
 
-/** Send a report with its photo; returns the new id (for Undo) and the photo's URL. */
-export async function reportHazard(kind: HazardKind, description: string, at: LngLat, photo: File) {
-	const blob = await shrinkPhoto(photo);
+/** Which step of sending a report failed, so the rider can be told what to do. */
+export type ReportStep = 'photo' | 'upload' | 'save';
+
+export class ReportError extends Error {
+	constructor(
+		readonly step: ReportStep,
+		readonly cause: unknown
+	) {
+		super(`Report failed at ${step}`);
+	}
+}
+
+/** Give up on a photo upload after this long: on a weak signal it can hang for minutes. */
+const UPLOAD_TIMEOUT_MS = 45_000;
+
+/**
+ * Send a report with its photo; returns the new id (for Undo) and the photo's URL.
+ * `onStep` says what it's doing (for "Uploading photo…" / "Sending…"). Failures
+ * throw a ReportError naming the step.
+ */
+export async function reportHazard(
+	kind: HazardKind,
+	description: string,
+	at: LngLat,
+	photo: File,
+	onStep?: (step: ReportStep) => void
+) {
+	onStep?.('photo');
+	let blob: Blob;
+	try {
+		blob = await shrinkPhoto(photo);
+	} catch (e) {
+		throw new ReportError('photo', e);
+	}
+
+	onStep?.('upload');
 	const path = `${me()}/${crypto.randomUUID()}.jpg`;
 	const bucket = db().storage.from(PHOTO_BUCKET);
-	const upload = await bucket.upload(path, blob, { contentType: 'image/jpeg' });
-	if (upload.error) throw upload.error;
+	try {
+		const upload = await Promise.race([
+			bucket.upload(path, blob, { contentType: 'image/jpeg' }),
+			new Promise<never>((_, reject) =>
+				setTimeout(() => reject(new Error('Photo upload timed out')), UPLOAD_TIMEOUT_MS)
+			)
+		]);
+		if (upload.error) throw upload.error;
+	} catch (e) {
+		throw new ReportError('upload', e);
+	}
 	const photo_url = bucket.getPublicUrl(path).data.publicUrl;
 
+	onStep?.('save');
 	const { data, error } = await db()
 		.from('hazards')
 		.insert({ kind, description: description.trim(), lng: at[0], lat: at[1], photo_url })
@@ -135,7 +178,7 @@ export async function reportHazard(kind: HazardKind, description: string, at: Ln
 	if (error) {
 		// don't leave the photo behind when the report itself didn't save
 		await bucket.remove([path]);
-		throw error;
+		throw new ReportError('save', error);
 	}
 	return { id: data.id as string, photo_url };
 }
