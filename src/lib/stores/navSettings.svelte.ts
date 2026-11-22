@@ -13,20 +13,18 @@ interface Settings {
 	/** start a ride recording automatically when navigation starts */
 	autoRecord: boolean;
 	/**
-	 * Development only: the rider starts at the demo origin and every ride is
-	 * replayed as fake GPS, so navigation can be demoed and recorded from a chair.
+	 * Demo mode: the rider starts at the demo origin and every ride is replayed as
+	 * fake GPS, so navigation can be demoed and recorded from a chair. Works on the
+	 * live site too (it used to be dev builds only), so the app can be presented there.
 	 */
 	simulate: boolean;
-	/** the hidden Developer section in Settings has been unlocked (5 taps on the profile photo) */
-	devUnlocked: boolean;
 }
 
 const DEFAULTS: Settings = {
 	showParking: true,
 	avoidRoads: false,
 	autoRecord: false,
-	simulate: false,
-	devUnlocked: false
+	simulate: false
 };
 
 function load(): Settings {
@@ -42,9 +40,7 @@ class NavSettings {
 	showParking = $state(this.#initial.showParking);
 	avoidRoads = $state(this.#initial.avoidRoads);
 	autoRecord = $state(this.#initial.autoRecord);
-	/** only ever true in dev builds; a production build ignores the stored value */
-	simulate = $state(import.meta.env.DEV && this.#initial.simulate);
-	devUnlocked = $state(import.meta.env.DEV && this.#initial.devUnlocked);
+	simulate = $state(this.#initial.simulate);
 
 	save() {
 		try {
@@ -54,8 +50,7 @@ class NavSettings {
 					showParking: this.showParking,
 					avoidRoads: this.avoidRoads,
 					autoRecord: this.autoRecord,
-					simulate: this.simulate,
-					devUnlocked: this.devUnlocked
+					simulate: this.simulate
 				})
 			);
 		} catch {

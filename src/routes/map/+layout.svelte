@@ -11,13 +11,14 @@
 	 *  - feeding GPS fixes to the ride recorder (so a recording started on
 	 *    Record keeps growing while you plan and navigate), with a live chip
 	 *    over the map;
-	 *  - the dev "Simulate ride" setting, which parks the rider at the demo
-	 *    origin instead of asking for real GPS.
+	 *  - the "Simulate ride" setting, which parks the rider at the demo origin
+	 *    instead of asking for real GPS, with a "Demo" chip so it's never
+	 *    mistaken for a real ride.
 	 */
 	import type { Snippet } from 'svelte';
 	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { Circle } from '@lucide/svelte';
+	import { Circle, Play } from '@lucide/svelte';
 	import MapView from '#lib/map/MapView.svelte';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
@@ -40,7 +41,7 @@
 		mapView.heading = ride.recording ? location.heading : 0;
 	});
 
-	// Simulate ride (dev): stand at the demo origin rather than wait for real GPS.
+	// Simulate ride: stand at the demo origin rather than wait for real GPS.
 	// MapView asks for GPS when it mounts; this runs after that and takes over.
 	$effect(() => {
 		if (navSettings.simulate && location.mode === 'gps') location.placeAt(DEFAULT_ORIGIN.coord);
@@ -59,27 +60,48 @@
 	onAlternativeSelect={(i) => mapView.chooseAlternative(i)}
 />
 
-{#if ride.recording}
-	<a
-		class="rec-chip"
-		href={resolve('/map/record')}
-		aria-label="Recording in progress, open Ride & Record"
-	>
-		<Circle size={10} fill="currentColor" class="rec-dot" />
-		<span class="rec-time">{ride.clock}</span>
-		<span class="rec-km">{(ride.metres / 1000).toFixed(1)} km</span>
-	</a>
-{/if}
+<div class="chips">
+	{#if ride.recording}
+		<a
+			class="chip"
+			href={resolve('/map/record')}
+			aria-label="Recording in progress, open Ride & Record"
+		>
+			<Circle size={10} fill="currentColor" class="rec-dot" />
+			<span class="rec-time">{ride.clock}</span>
+			<span class="rec-km">{(ride.metres / 1000).toFixed(1)} km</span>
+		</a>
+	{/if}
+	{#if navSettings.simulate}
+		<a
+			class="chip demo"
+			href={resolve('/profile/settings')}
+			aria-label="Simulate ride is on, open Settings to turn it off"
+		>
+			<Play size={12} fill="currentColor" />
+			Demo
+		</a>
+	{/if}
+</div>
 
 {@render children()}
 
 <style>
-	/* Live recording chip, top-left over the map (the compass sits top-right). */
-	.rec-chip {
+	/* Chips top-left over the map (the compass sits top-right): the live recording,
+	   and "Demo" while Simulate ride is on. */
+	.chips {
 		position: absolute;
 		top: var(--sp-3);
 		left: var(--sp-3);
+		right: calc(var(--tap) + var(--sp-3) * 2);
 		z-index: 24;
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--sp-2);
+		pointer-events: none; /* only the chips themselves take taps */
+	}
+	.chip {
+		pointer-events: auto;
 		display: inline-flex;
 		align-items: center;
 		gap: var(--sp-2);
@@ -95,9 +117,13 @@
 		text-decoration: none;
 		box-shadow: var(--shadow-sm);
 	}
-	.rec-chip :global(.rec-dot) {
+	.chip :global(.rec-dot) {
 		color: var(--danger);
 		animation: blink 1.2s ease-in-out infinite;
+	}
+	.chip.demo {
+		border-color: var(--warn);
+		color: var(--warn);
 	}
 	.rec-km {
 		color: var(--text-muted);

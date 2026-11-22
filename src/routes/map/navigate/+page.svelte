@@ -435,7 +435,7 @@
 		// Fresh reports along the whole route, so the warning doesn't rely on what
 		// happened to be loaded when the map opened.
 		hazards.loadFor(mapView.route.coordinates);
-		// Simulate ride (dev): replay the route line as fake GPS so you can test from a chair.
+		// Simulate ride: replay the route line as fake GPS so you can demo from a chair.
 		if (navSettings.simulate) location.startMock(mapView.route.coordinates);
 	}
 

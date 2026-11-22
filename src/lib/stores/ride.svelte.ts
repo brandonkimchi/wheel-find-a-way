@@ -64,7 +64,7 @@ class RideRecorder {
 			coordinates: $state.snapshot(this.trail),
 			metres: this.metres,
 			seconds: this.elapsed,
-			// a simulated ride (dev setting) counts as real so demos can be saved and shared
+			// a simulated ride (Demo setting) counts as real so demos can be saved and shared
 			demo: location.mode === 'mock' && !navSettings.simulate
 		};
 		this.trail = [];
