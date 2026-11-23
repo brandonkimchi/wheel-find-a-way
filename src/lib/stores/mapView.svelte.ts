@@ -113,7 +113,14 @@ class MapViewStore {
 	panelFraction = $state(0.55);
 
 	/** Clear everything the Navigate flow put on the map. */
+	/**
+	 * The hazard report a card is asking about right now (reroute? still there?),
+	 * so the map can make that pin stand out. Null when no card is open.
+	 */
+	focusHazardId = $state<string | null>(null);
+
 	clear() {
+		this.focusHazardId = null;
 		this.route = null;
 		this.alternatives = [];
 		this.alternativeIndex = 0;

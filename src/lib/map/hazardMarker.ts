@@ -18,6 +18,8 @@ export interface HazardMarkerOptions {
 	hazard: Hazard;
 	/** the report lies on the route shown on the map: drawn bigger, with a pulse */
 	onRoute: boolean;
+	/** a card is asking about this report right now: the biggest pin on the map */
+	focus?: boolean;
 	/** called when the pin is tapped */
 	onSelect: () => void;
 }
@@ -40,13 +42,15 @@ export interface HazardMarker {
 export function createHazardMarker({
 	hazard,
 	onRoute,
+	focus = false,
 	onSelect
 }: HazardMarkerOptions): HazardMarker {
 	const info = kindInfo(hazard.kind);
 	const el = document.createElement('button');
 	el.type = 'button';
 	el.className = 'hazard-marker';
-	el.classList.toggle('on-route', onRoute);
+	el.classList.toggle('on-route', onRoute || focus);
+	el.classList.toggle('focus', focus);
 	el.style.setProperty('--pin', info.color);
 	el.style.setProperty('--pin-ink', info.ink);
 	el.setAttribute(

@@ -537,6 +537,7 @@
 			const m = createHazardMarker({
 				hazard: h,
 				onRoute: onRoute.has(h.id),
+				focus: h.id === mapView.focusHazardId,
 				onSelect: () => (viewingHazard = h)
 			});
 			m.marker.addTo(map);

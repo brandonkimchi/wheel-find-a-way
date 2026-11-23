@@ -29,6 +29,7 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import RecentItem from '#lib/components/RecentItem.svelte';
 	import Button from '#lib/components/Button.svelte';
+	import HazardBadge from '#lib/components/HazardBadge.svelte';
 	import HazardPhoto from '#lib/components/HazardPhoto.svelte';
 	import { PRESET_DESTINATIONS } from '#lib/mocks/places.ts';
 	import {
@@ -60,7 +61,10 @@
 		answerHazard,
 		deleteHazard,
 		hazardsOnRoute,
+		describeHazards,
+		kindInfo,
 		kindLabel,
+		kindNoun,
 		OBSTRUCTION_KINDS,
 		type Hazard
 	} from '#lib/services/hazards.ts';
@@ -248,7 +252,9 @@
 	/** How many reported hazards a route passes (the same ones drawn red on the map). */
 	const hazardCount = (r: Route | null) =>
 		r ? hazardsOnRoute(r.coordinates, hazards.list).length : 0;
-	const hazardText = (n: number) => `${n} reported hazard${n === 1 ? '' : 's'}`;
+	/** …and what they are: "1 closure and 2 hazards". */
+	const hazardText = (r: Route | null) =>
+		r ? describeHazards(hazardsOnRoute(r.coordinates, hazards.list)) : '';
 
 	/** Bike parking around the destination, if the setting is on (non-fatal if it fails). */
 	async function loadParking(dest: Place) {
@@ -373,6 +379,8 @@
 	/** ask about someone else's report once we're this close (metres) */
 	const ASK_WITHIN_M = 80;
 	let asking = $state<Hazard | null>(null);
+	/** metres ahead along the route, when the question is about a report on it; else null */
+	let askingAhead = $state<number | null>(null);
 	let thanked = $state(false);
 	/** hazards already asked about this visit (answered or not) */
 	// plain Set on purpose: it's bookkeeping, nothing on screen depends on it
@@ -391,6 +399,7 @@
 		);
 		if (near) {
 			asked.add(near.id);
+			askingAhead = null;
 			asking = near;
 		}
 	});
@@ -402,13 +411,8 @@
 		hazards.markAnswered(h.id);
 		const line = mapView.route?.coordinates;
 		if (stillThere && line && hazardsOnRoute(line, [h]).length) {
-			// Still blocking the way you're riding: offer to go around it.
+			// Still blocking the way you're riding: now offer to go around it.
 			confirmed = true;
-			obstructionAhead = Math.max(
-				0,
-				cumulative(line)[nearestIndex(line, [h.lng, h.lat])] -
-					cumulative(line)[mapView.progressIndex]
-			);
 			obstruction = h;
 		} else {
 			thanked = true;
@@ -427,7 +431,9 @@
 	function startNavigation() {
 		if (!mapView.route) return;
 		mapView.startNavigation();
+		// a new ride: reports on the route are asked about again
 		dismissed.clear();
+		asked.clear();
 		obstruction = null;
 		// "Record route" setting: the ride records itself from the moment you start.
 		if (navSettings.autoRecord && !ride.recording) {
@@ -483,15 +489,20 @@
 		if (id) await goto(resolve('/map/routes/[id]', { id }));
 	}
 
-	// ── "Obstruction ahead" banner + bypass ──────────────────────────────────
-	/** warn about a closure this far ahead along the route (metres) */
-	const WARN_AHEAD_M = 400;
+	// ── Obstruction ahead: "still there?" first, then reroute ────────────────
+	// One report used to mean up to three cards: "reroute?" at 400 m, "still
+	// there?" on passing it, then "reroute?" again after a Yes. Now the order is
+	// the natural one: ask whether it's still there, and only offer the reroute
+	// if it is. A No ends it with a thank-you.
+	/**
+	 * Ask about a closure this far ahead along the route (metres): close enough
+	 * to see it and answer, with a little room left to turn off.
+	 */
+	const ASK_AHEAD_M = 100;
 	/** a hazard just behind the rider still counts (GPS lag) */
 	const AVOID_BEHIND_M = 20;
-	/** the obstruction we're warning about right now */
+	/** the obstruction the reroute card is about right now */
 	let obstruction = $state<Hazard | null>(null);
-	/** how far ahead along the route it was when the card came up (metres) */
-	let obstructionAhead = $state(0);
 	/** the card came from answering "Yes, still there" */
 	let confirmed = $state(false);
 	let bypassing = $state(false);
@@ -500,26 +511,32 @@
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const dismissed = new Set<string>();
 
-	/** Closures, construction and hazards on the route within WARN_AHEAD_M of the rider. */
+	/**
+	 * Closures, construction and hazards on the route within ASK_AHEAD_M of the
+	 * rider: ask if it's still there. Asked once per ride, even if you answered on
+	 * an earlier ride, because this is also the only way to the reroute card.
+	 */
 	$effect(() => {
 		const route = mapView.route;
 		const p = location.position;
 		const from = mapView.progressIndex;
-		if (!mapView.navigating || !route || !p || obstruction || arrived) return;
+		if (!mapView.navigating || !route || !p || arrived) return;
+		if (obstruction || asking || thanked) return;
 		const line = route.coordinates;
 		if (line.length < 2) return;
 		const cum = cumulative(line);
 		const aheadOf = (h: Hazard) => cum[nearestIndex(line, [h.lng, h.lat])] - cum[from];
 		const next = hazardsOnRoute(line, hazards.list).find((h) => {
-			if (!OBSTRUCTION_KINDS.has(h.kind) || dismissed.has(h.id)) return false;
+			if (!OBSTRUCTION_KINDS.has(h.kind) || dismissed.has(h.id) || asked.has(h.id)) return false;
 			// your own report: you already know it's there
 			if (h.user_id === auth.user?.id) return false;
 			const ahead = aheadOf(h);
-			return ahead >= -AVOID_BEHIND_M && ahead <= WARN_AHEAD_M;
+			return ahead >= -AVOID_BEHIND_M && ahead <= ASK_AHEAD_M;
 		});
 		if (next) {
-			obstruction = next;
-			obstructionAhead = Math.max(0, aheadOf(next));
+			asked.add(next.id);
+			askingAhead = Math.max(0, aheadOf(next));
+			asking = next;
 		}
 	});
 
@@ -551,6 +568,11 @@
 			confirmed = false;
 			ownReport = false;
 		}
+	});
+
+	// The map makes the pin a card is about stand out, so you can tell which one it means.
+	$effect(() => {
+		mapView.focusHazardId = obstruction?.id ?? asking?.id ?? null;
 	});
 
 	// While a card waits for an answer (reroute? still there?), a simulated rider
@@ -609,8 +631,10 @@
 				// swap to one that is no better. (The server flags routes that steered
 				// clear; measuring here would fail, since a report made where the rider
 				// stands is at 0 m from any route that starts there.)
-				toast.show('No detour found — every route goes past it. Ride carefully.', 3500);
-				// (Riding past it after all, so "Is it still there?" can still come up.)
+				toast.show(
+					`No way around the ${kindNoun(h.kind)} — every route goes past it. Ride carefully.`,
+					3500
+				);
 				return;
 			}
 			asked.add(h.id); // off the new route, so don't ask if it's still there
@@ -621,7 +645,7 @@
 			hazards.loadFor(detour.coordinates);
 			if (navSettings.simulate && mapView.navigating) location.startMock(detour.coordinates);
 			toast.show(
-				`Rerouted · ${formatDistance(detour.distance)} to ${route.to.name}`,
+				`Rerouted around the ${kindNoun(h.kind)} · ${formatDistance(detour.distance)} to ${route.to.name}`,
 				justReported ? 8000 : 3000,
 				justReported ? { label: 'Undo report', onclick: () => undoReported(h) } : null
 			);
@@ -688,31 +712,28 @@
 </script>
 
 {#if obstruction}
-	<div class="hazard-ask obstruction" role="alertdialog" aria-labelledby="obstruction-title">
+	<!-- the card takes the type's colour and badge, the same as its pin on the map -->
+	<div
+		class="hazard-ask obstruction"
+		role="alertdialog"
+		aria-labelledby="obstruction-title"
+		style="--pin: {kindInfo(obstruction.kind).color}"
+	>
 		<p id="obstruction-title">
-			<OctagonAlert size={18} />
-			{#if ownReport}
-				{kindLabel(obstruction.kind)} reported — reroute around it?
-			{:else}
-				{kindLabel(obstruction.kind)}
-				{obstructionAhead < 30 ? 'just ahead' : `${formatDistance(obstructionAhead)} ahead`} — reroute
-				or keep going?
-			{/if}
+			<HazardBadge kind={obstruction.kind} />
+			<span>
+				{#if ownReport}
+					{kindLabel(obstruction.kind)} reported — reroute around it?
+				{:else}
+					Reroute around the {kindNoun(obstruction.kind)}, or keep going?
+				{/if}
+			</span>
 		</p>
+		<!-- short on purpose: the description and photo were on the "still there?" card
+		     a moment ago (or it's your own report) -->
 		<p class="ask-desc">
-			{obstruction.description ||
-				(confirmed
-					? 'Thanks for confirming.'
-					: ownReport
-						? 'Thanks — other riders will see this.'
-						: 'Another rider reported the way is blocked.')}
+			{confirmed ? 'Thanks for confirming.' : 'Thanks — other riders will see this.'}
 		</p>
-		<!-- someone else's report: their photo shows how bad it is (you just took your own) -->
-		{#if obstruction.photo_url && !ownReport}
-			<div class="ask-photo">
-				<HazardPhoto url={obstruction.photo_url} label={kindLabel(obstruction.kind)} />
-			</div>
-		{/if}
 		<div class="ask-buttons">
 			<button type="button" class="primary" disabled={bypassing} onclick={bypass}>
 				{bypassing ? 'Finding a way around…' : 'Reroute'}
@@ -722,7 +743,17 @@
 	</div>
 {:else if asking}
 	<div class="hazard-ask" role="alertdialog" aria-labelledby="ask-title">
-		<p id="ask-title">Is the {kindLabel(asking.kind).toLowerCase()} still there?</p>
+		<p id="ask-title" class="ask-title">
+			<HazardBadge kind={asking.kind} />
+			<span>
+				{#if askingAhead != null}
+					{kindLabel(asking.kind)}
+					{askingAhead < 30 ? 'just ahead' : `${formatDistance(askingAhead)} ahead`} — is it still there?
+				{:else}
+					Is the {kindNoun(asking.kind)} still there?
+				{/if}
+			</span>
+		</p>
 		{#if asking.description}<p class="ask-desc">{asking.description}</p>{/if}
 		{#if asking.photo_url}
 			<div class="ask-photo">
@@ -922,7 +953,7 @@
 						{#if hazardCount(r)}
 							<span class="choice-hazards">
 								<TriangleAlert size={13} />
-								{hazardText(hazardCount(r))} on the way
+								{hazardText(r)} on the way
 							</span>
 						{:else if mapView.alternatives.some((o) => blockingCount(o) > 0)}
 							<span class="choice-hazards avoids">
@@ -961,7 +992,7 @@
 				<div class="hazard-warning" role="status">
 					<TriangleAlert size={18} />
 					<span>
-						This route passes {hazardText(hazardCount(mapView.route))}. They're marked in red.
+						This route passes {hazardText(mapView.route)}, marked in red.
 					</span>
 					{#if blockingCount(mapView.route) && destination}
 						<button
@@ -1168,16 +1199,18 @@
 	.ask-buttons button:disabled {
 		opacity: 0.6;
 	}
-	/* "Closure ahead" — same card, red edge so it reads as a warning */
+	/* "Closure ahead" — same card, with a thick edge in the type's colour (the
+	   colour of its pin) so it reads as a warning about that kind of report */
 	.hazard-ask.obstruction {
-		border-color: var(--danger);
+		border: 2.5px solid var(--pin, var(--danger));
 	}
-	.hazard-ask.obstruction #obstruction-title {
+	.hazard-ask.obstruction #obstruction-title,
+	.hazard-ask .ask-title {
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		gap: var(--sp-2);
-		color: #a3201b;
+		text-align: left;
 	}
 	.ask-buttons button:active {
 		background: var(--border-strong);

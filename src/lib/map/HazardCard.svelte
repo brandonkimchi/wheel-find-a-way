@@ -2,6 +2,7 @@
 	// What you see when you tap a hazard pin: the reporter's photo, the type,
 	// their description, and how fresh the report is.
 	import { X } from '@lucide/svelte';
+	import HazardBadge from '#lib/components/HazardBadge.svelte';
 	import HazardPhoto from '#lib/components/HazardPhoto.svelte';
 	import { kindInfo, type Hazard } from '#lib/services/hazards.ts';
 
@@ -23,7 +24,7 @@
 <div class="backdrop" role="presentation" onclick={onclose}></div>
 <div class="card" role="dialog" aria-modal="true" aria-labelledby="hazard-card-title">
 	<div class="head">
-		<h2 id="hazard-card-title"><info.icon size={20} /> {info.label}</h2>
+		<h2 id="hazard-card-title"><HazardBadge kind={hazard.kind} /> {info.label}</h2>
 		<button type="button" class="close" aria-label="Close" onclick={onclose}>
 			<X size={22} />
 		</button>

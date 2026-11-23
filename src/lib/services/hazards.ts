@@ -18,6 +18,8 @@ type KindInfo = {
 	color: string;
 	/** icon colour that reads on top of `color` */
 	ink: string;
+	/** the type inside a sentence, one and many: "around the closure", "passes 2 closures" */
+	noun: [one: string, many: string];
 };
 
 /**
@@ -27,21 +29,57 @@ type KindInfo = {
  */
 export const HAZARD_KINDS: KindInfo[] = [
 	// amber warning, red "no entry", roadworks orange: the colours road signs use
-	{ kind: 'hazard', label: 'Hazard', icon: TriangleAlert, color: '#f2b100', ink: '#1c2420' },
-	{ kind: 'closure', label: 'Closure', icon: Ban, color: '#d5312b', ink: '#ffffff' },
+	{
+		kind: 'hazard',
+		label: 'Hazard',
+		icon: TriangleAlert,
+		color: '#f2b100',
+		ink: '#1c2420',
+		noun: ['hazard', 'hazards']
+	},
+	{
+		kind: 'closure',
+		label: 'Closure',
+		icon: Ban,
+		color: '#d5312b',
+		ink: '#ffffff',
+		noun: ['closure', 'closures']
+	},
 	{
 		kind: 'construction',
 		label: 'Construction',
 		icon: Construction,
 		color: '#c85a00',
-		ink: '#ffffff'
+		ink: '#ffffff',
+		noun: ['construction site', 'construction sites']
 	},
-	{ kind: 'map_issue', label: 'Map Issue', icon: MapPinOff, color: '#6b4fbb', ink: '#ffffff' },
-	{ kind: 'other', label: 'Others', icon: Ellipsis, color: '#5f6d66', ink: '#ffffff' }
+	{
+		kind: 'map_issue',
+		label: 'Map Issue',
+		icon: MapPinOff,
+		color: '#6b4fbb',
+		ink: '#ffffff',
+		noun: ['map issue', 'map issues']
+	},
+	{
+		kind: 'other',
+		label: 'Others',
+		icon: Ellipsis,
+		color: '#5f6d66',
+		ink: '#ffffff',
+		noun: ['other report', 'other reports']
+	}
 ];
 
 const RETIRED_KINDS: KindInfo[] = [
-	{ kind: 'bad_weather', label: 'Bad Weather', icon: CloudRain, color: '#1f7a8c', ink: '#ffffff' }
+	{
+		kind: 'bad_weather',
+		label: 'Bad Weather',
+		icon: CloudRain,
+		color: '#1f7a8c',
+		ink: '#ffffff',
+		noun: ['bad weather report', 'bad weather reports']
+	}
 ];
 
 /** Label and icon for any kind, including retired ones on old reports. */
@@ -49,6 +87,23 @@ export const kindInfo = (kind: HazardKind): KindInfo =>
 	[...HAZARD_KINDS, ...RETIRED_KINDS].find((k) => k.kind === kind) ?? HAZARD_KINDS[0];
 
 export const kindLabel = (kind: HazardKind) => kindInfo(kind).label;
+
+/** The type as it reads inside a sentence: "closure", "construction site". */
+export const kindNoun = (kind: HazardKind) => kindInfo(kind).noun[0];
+
+/**
+ * Reports counted by type, in plain words: "1 closure and 2 hazards".
+ * Says *what* is on a route instead of just "3 reported hazards". Types come in
+ * the Report sheet's order; '' for an empty list.
+ */
+export function describeHazards(list: { kind: HazardKind }[]): string {
+	const parts = [...HAZARD_KINDS, ...RETIRED_KINDS].flatMap((k) => {
+		const n = list.filter((h) => h.kind === k.kind).length;
+		return n ? [`${n} ${k.noun[n === 1 ? 0 : 1]}`] : [];
+	});
+	if (parts.length <= 1) return parts.join('');
+	return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+}
 
 export interface Hazard {
 	id: string;
