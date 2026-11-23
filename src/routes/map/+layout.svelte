@@ -18,7 +18,7 @@
 	import type { Snippet } from 'svelte';
 	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { Circle, Play } from '@lucide/svelte';
+	import { Circle, Pause, Play } from '@lucide/svelte';
 	import MapView from '#lib/map/MapView.svelte';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
@@ -34,6 +34,14 @@
 		if (!p || !ride.recording) return;
 		// untrack: only re-run on a new position, not when the trail itself changes
 		untrack(() => ride.track(p));
+	});
+
+	// A no-GPS demo ride exists only to feed the recording, so its pretend rider
+	// waits while the recording is paused. (Real GPS and Simulate ride carry on:
+	// there, what you ride while paused just isn't counted.)
+	$effect(() => {
+		if (ride.paused && location.mode === 'mock' && !navSettings.simulate) location.hold('paused');
+		else location.release('paused');
 	});
 
 	// Rotate the rider cone to the direction of travel while recording.
@@ -64,10 +72,17 @@
 	{#if ride.recording}
 		<a
 			class="chip"
+			class:paused={ride.paused}
 			href={resolve('/map/record')}
-			aria-label="Recording in progress, open Ride & Record"
+			aria-label={ride.paused
+				? 'Recording paused, open Ride & Record'
+				: 'Recording in progress, open Ride & Record'}
 		>
-			<Circle size={10} fill="currentColor" class="rec-dot" />
+			{#if ride.paused}
+				<Pause size={12} fill="currentColor" />
+			{:else}
+				<Circle size={10} fill="currentColor" class="rec-dot" />
+			{/if}
 			<span class="rec-time">{ride.clock}</span>
 			<span class="rec-km">{(ride.metres / 1000).toFixed(1)} km</span>
 		</a>
@@ -120,6 +135,9 @@
 	.chip :global(.rec-dot) {
 		color: var(--danger);
 		animation: blink 1.2s ease-in-out infinite;
+	}
+	.chip.paused {
+		color: var(--text-muted);
 	}
 	.chip.demo {
 		border-color: var(--warn);

@@ -25,27 +25,50 @@ export interface RecordedRide {
  */
 class RideRecorder {
 	recording = $state(false);
-	/** seconds since Start */
+	/**
+	 * Taking a break (a red light that lasts, a coffee stop): the clock and the
+	 * distance stand still until Resume. Only ever true while `recording`.
+	 */
+	paused = $state(false);
+	/** seconds of riding since Start (time spent paused isn't counted) */
 	elapsed = $state(0);
 	metres = $state(0);
 	trail = $state<LngLat[]>([]);
 	#timer: ReturnType<typeof setInterval> | undefined;
+	/** just resumed: the next fix starts a new stretch, so the move made while paused isn't counted */
+	#resumed = false;
 
 	start() {
 		if (this.recording) return;
 		this.recording = true;
+		this.paused = false;
+		this.#resumed = false;
 		this.elapsed = 0;
 		this.metres = 0;
 		this.trail = [];
 		clearInterval(this.#timer);
-		this.#timer = setInterval(() => this.elapsed++, 1000);
+		this.#timer = setInterval(() => {
+			if (!this.paused) this.elapsed++;
+		}, 1000);
+	}
+
+	pause() {
+		if (this.recording) this.paused = true;
+	}
+
+	resume() {
+		if (!this.paused) return;
+		this.paused = false;
+		this.#resumed = true;
 	}
 
 	/** Add a position fix to the trail (the map layout calls this as GPS moves). */
 	track(p: LngLat) {
-		if (!this.recording) return;
+		if (!this.recording || this.paused) return;
 		const last = this.trail.at(-1);
-		if (!last) {
+		if (!last || this.#resumed) {
+			// first fix, or first one after a pause: add the point, count no distance
+			this.#resumed = false;
 			this.trail.push(p);
 			return;
 		}
@@ -60,6 +83,7 @@ class RideRecorder {
 	stop(): RecordedRide {
 		clearInterval(this.#timer);
 		this.recording = false;
+		this.paused = false;
 		const ride: RecordedRide = {
 			coordinates: $state.snapshot(this.trail),
 			metres: this.metres,

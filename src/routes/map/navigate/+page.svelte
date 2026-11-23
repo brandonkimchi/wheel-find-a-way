@@ -14,6 +14,8 @@
 		MapPin,
 		OctagonAlert,
 		ParkingSquare,
+		Circle,
+		Pause,
 		Play,
 		X,
 		ChevronLeft,
@@ -746,7 +748,9 @@
 					<span class="instruction">You've arrived at {mapView.route.to.name}</span>
 					{#if ride.recording}
 						<span class="turn-dist"
-							>Recording · {ride.clock} · {(ride.metres / 1000).toFixed(1)} km</span
+							>{ride.paused ? 'Recording paused' : 'Recording'} · {ride.clock} · {(
+								ride.metres / 1000
+							).toFixed(1)} km</span
 						>
 					{/if}
 				</div>
@@ -773,6 +777,32 @@
 					<Square size={16} /> End
 				</button>
 			</div>
+			{#if ride.recording}
+				<!-- the ride being recorded (Record route setting, or started on Ride & Record):
+				     pause it for a break without leaving the directions -->
+				<div class="rec-row" class:paused={ride.paused}>
+					<span class="rec-status" role="status">
+						{#if ride.paused}
+							<Pause size={12} fill="currentColor" />
+						{:else}
+							<Circle size={10} fill="currentColor" class="rec-dot" />
+						{/if}
+						{ride.paused ? 'Paused' : 'Recording'} · {ride.clock} ·
+						{(ride.metres / 1000).toFixed(1)} km
+					</span>
+					<button
+						type="button"
+						class="rec-toggle"
+						onclick={() => (ride.paused ? ride.resume() : ride.pause())}
+					>
+						{#if ride.paused}
+							<Play size={14} fill="currentColor" /> Resume
+						{:else}
+							<Pause size={14} fill="currentColor" /> Pause
+						{/if}
+					</button>
+				</div>
+			{/if}
 		{/if}
 
 		<p class="summary">
@@ -1498,6 +1528,53 @@
 		font-weight: 700;
 		font-size: var(--fs-sm);
 		cursor: pointer;
+	}
+	/* ── Recording while navigating: status + Pause / Resume ──────── */
+	.rec-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--sp-2);
+		margin-top: var(--sp-3);
+		padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius);
+	}
+	.rec-status {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--sp-2);
+		min-width: 0;
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+	}
+	.rec-status :global(.rec-dot) {
+		flex: none;
+		color: var(--danger);
+	}
+	.rec-row.paused .rec-status {
+		color: var(--text-muted);
+	}
+	.rec-toggle {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: var(--sp-1);
+		min-height: 40px;
+		padding: 0 var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font-weight: 700;
+		font-size: var(--fs-sm);
+		cursor: pointer;
+	}
+	.rec-row.paused .rec-toggle {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
 	}
 	.steps {
 		list-style: none;
