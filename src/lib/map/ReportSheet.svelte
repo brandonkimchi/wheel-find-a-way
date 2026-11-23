@@ -14,6 +14,7 @@
 		type HazardKind,
 		type ReportStep
 	} from '#lib/services/hazards.ts';
+	import { isJpgOrPng, PHOTO_ACCEPT, PHOTO_TYPE_MESSAGE } from '#lib/photos.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { network } from '#lib/stores/network.svelte.ts';
@@ -73,7 +74,7 @@
 		const file = e.currentTarget.files?.[0] ?? null;
 		e.currentTarget.value = ''; // so picking the same photo again still fires
 		if (!file) return;
-		if (!file.type.startsWith('image/')) return toast.show('That isn’t a photo');
+		if (!isJpgOrPng(file)) return toast.show(PHOTO_TYPE_MESSAGE, 3000);
 		setPhoto(file);
 	}
 
@@ -191,7 +192,7 @@
 				<input
 					class="visually-hidden"
 					type="file"
-					accept="image/*"
+					accept={PHOTO_ACCEPT}
 					capture="environment"
 					disabled={sending}
 					onchange={onPhoto}

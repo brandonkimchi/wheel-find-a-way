@@ -11,6 +11,7 @@
 		setUsername,
 		USERNAME_RULE
 	} from '#lib/services/account.ts';
+	import { isJpgOrPng, PHOTO_ACCEPT, PHOTO_TYPE_MESSAGE } from '#lib/photos.ts';
 	import { clearRecentPlaces } from '#lib/services/places.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
@@ -43,6 +44,7 @@
 		const file = e.currentTarget.files?.[0];
 		e.currentTarget.value = ''; // so picking the same file again still triggers
 		if (!file) return;
+		if (!isJpgOrPng(file)) return toast.show(PHOTO_TYPE_MESSAGE, 3000);
 		photoBusy = true;
 		try {
 			await setAvatar(file);
@@ -169,7 +171,7 @@
 						bind:this={fileInput}
 						class="visually-hidden"
 						type="file"
-						accept="image/*"
+						accept={PHOTO_ACCEPT}
 						tabindex="-1"
 						aria-hidden="true"
 						onchange={pickPhoto}
