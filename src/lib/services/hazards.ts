@@ -10,7 +10,15 @@ import type { LngLat } from '#lib/types.ts';
 export type HazardKind =
 	'hazard' | 'closure' | 'construction' | 'map_issue' | 'bad_weather' | 'other';
 
-type KindInfo = { kind: HazardKind; label: string; icon: typeof TriangleAlert };
+type KindInfo = {
+	kind: HazardKind;
+	label: string;
+	icon: typeof TriangleAlert;
+	/** the type's colour on the map (pin fill), so types can be told apart at a glance */
+	color: string;
+	/** icon colour that reads on top of `color` */
+	ink: string;
+};
 
 /**
  * The report types offered in the Report sheet, in the sketch's order. Bad Weather
@@ -18,14 +26,23 @@ type KindInfo = { kind: HazardKind; label: string; icon: typeof TriangleAlert };
  * to one spot); old weather reports still show until they expire.
  */
 export const HAZARD_KINDS: KindInfo[] = [
-	{ kind: 'hazard', label: 'Hazard', icon: TriangleAlert },
-	{ kind: 'closure', label: 'Closure', icon: Ban },
-	{ kind: 'construction', label: 'Construction', icon: Construction },
-	{ kind: 'map_issue', label: 'Map Issue', icon: MapPinOff },
-	{ kind: 'other', label: 'Others', icon: Ellipsis }
+	// amber warning, red "no entry", roadworks orange: the colours road signs use
+	{ kind: 'hazard', label: 'Hazard', icon: TriangleAlert, color: '#f2b100', ink: '#1c2420' },
+	{ kind: 'closure', label: 'Closure', icon: Ban, color: '#d5312b', ink: '#ffffff' },
+	{
+		kind: 'construction',
+		label: 'Construction',
+		icon: Construction,
+		color: '#c85a00',
+		ink: '#ffffff'
+	},
+	{ kind: 'map_issue', label: 'Map Issue', icon: MapPinOff, color: '#6b4fbb', ink: '#ffffff' },
+	{ kind: 'other', label: 'Others', icon: Ellipsis, color: '#5f6d66', ink: '#ffffff' }
 ];
 
-const RETIRED_KINDS: KindInfo[] = [{ kind: 'bad_weather', label: 'Bad Weather', icon: CloudRain }];
+const RETIRED_KINDS: KindInfo[] = [
+	{ kind: 'bad_weather', label: 'Bad Weather', icon: CloudRain, color: '#1f7a8c', ink: '#ffffff' }
+];
 
 /** Label and icon for any kind, including retired ones on old reports. */
 export const kindInfo = (kind: HazardKind): KindInfo =>

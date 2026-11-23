@@ -32,12 +32,14 @@
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { kindLabel, type Hazard } from '#lib/services/hazards.ts';
+	import { hazardsOnRoute, type Hazard } from '#lib/services/hazards.ts';
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
+	import { createHazardMarker, type HazardMarker } from './hazardMarker.ts';
 	import { createNavMarkerElement } from './userMarker.ts';
 	import { distanceToLine, nearestIndex } from '#lib/geo.ts';
 	import './bikeMarker.css';
+	import './hazardMarker.css';
 
 	// Provide Vite's bundled worker URL to MapLibre
 	setWorkerUrl(maplibreglWorker);
@@ -261,6 +263,11 @@
 		// Keep hazards current as the view moves; the store skips reloads while the
 		// view stays inside the last box it fetched, so this is cheap during a ride.
 		map.on('moveend', loadHazards);
+
+		// Zoomed out, hazard pins drop their labels (see hazardMarker.css).
+		const checkZoom = () => (zoomedOut = !!map && map.getZoom() < HAZARD_LABEL_ZOOM);
+		map.on('zoom', checkZoom);
+		checkZoom();
 
 		map.on('error', (e: ErrorEvent) => {
 			console.error('MapLibre error:', e);
@@ -512,28 +519,28 @@
 	/** the hazard pin you tapped: its card shows the photo and details */
 	let viewingHazard = $state<Hazard | null>(null);
 
-	let hazardMarkers: Marker[] = [];
+	/** below this zoom, hazard pins hide their labels (unless they're on the route) */
+	const HAZARD_LABEL_ZOOM = 13;
+	let zoomedOut = $state(false);
+
+	// One coloured pin per report; the ones on the route shown are bigger and pulse.
+	let hazardMarkers: HazardMarker[] = [];
 	$effect(() => {
 		if (!mapReady || !map) return;
 		for (const m of hazardMarkers) m.remove();
 		hazardMarkers = [];
+		// same distance as the red stretches below, so pin and line always agree
+		const onRoute = new Set(
+			hazardsOnRoute(route?.coordinates ?? [], hazards.list, HAZARD_ON_ROUTE_M).map((h) => h.id)
+		);
 		for (const h of hazards.list) {
-			const el = document.createElement('button');
-			el.type = 'button';
-			el.className = 'hazard-pin';
-			const label = h.kind === 'hazard' ? 'Hazard Reported' : kindLabel(h.kind);
-			el.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span></span>`;
-			el.querySelector('span')!.textContent = label;
-			el.setAttribute('aria-label', `${label}, show details`);
-			el.addEventListener('click', (e) => {
-				e.stopPropagation();
-				viewingHazard = h;
+			const m = createHazardMarker({
+				hazard: h,
+				onRoute: onRoute.has(h.id),
+				onSelect: () => (viewingHazard = h)
 			});
-			hazardMarkers.push(
-				new Marker({ element: el, anchor: 'left', offset: [6, 0] })
-					.setLngLat([h.lng, h.lat])
-					.addTo(map)
-			);
+			m.marker.addTo(map);
+			hazardMarkers.push(m);
 		}
 	});
 
@@ -616,7 +623,7 @@
 	}
 </script>
 
-<div class="map">
+<div class="map" class:map-far={zoomedOut}>
 	<div id="map-container" class="canvas"></div>
 
 	<!-- Legacy SVG overlay (still rendered but visually behind the map container) -->
@@ -672,24 +679,6 @@
 
 <style>
 	/* numbered pin on each offered route (Route Selection) */
-	/* "⚠ Hazard Reported" label next to each report */
-	:global(.hazard-pin) {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		padding: 3px 8px;
-		border: 1.5px solid #1c2420;
-		border-radius: 999px;
-		background: #ffffff;
-		color: #1c2420;
-		font: 700 11px/1.2 var(--font);
-		white-space: nowrap;
-		box-shadow: 0 2px 6px rgb(0 0 0 / 0.2);
-		cursor: pointer;
-	}
-	:global(.hazard-pin svg) {
-		color: #e0403a;
-	}
 	:global(.alt-pin) {
 		width: 30px;
 		height: 30px;
