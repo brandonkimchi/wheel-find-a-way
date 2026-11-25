@@ -12,7 +12,7 @@
  */
 import { mount, unmount } from 'svelte';
 import { Marker } from 'maplibre-gl';
-import { kindInfo, type Hazard } from '#lib/services/hazards.ts';
+import { hazardTitle, kindInfo, type Hazard } from '#lib/services/hazards.ts';
 
 export interface HazardMarkerOptions {
 	hazard: Hazard;
@@ -53,9 +53,10 @@ export function createHazardMarker({
 	el.classList.toggle('focus', focus);
 	el.style.setProperty('--pin', info.color);
 	el.style.setProperty('--pin-ink', info.ink);
+	const said = hazard.description.trim();
 	el.setAttribute(
 		'aria-label',
-		`${info.label} reported${onRoute ? ' on your route' : ''}, show details`
+		`${info.label} reported${onRoute ? ' on your route' : ''}${said ? `: ${said}` : ''}, show details`
 	);
 	el.innerHTML = `
 		<span class="body">
@@ -66,7 +67,8 @@ export function createHazardMarker({
 			<span class="glyph" aria-hidden="true"></span>
 		</span>
 		<span class="label"></span>`;
-	el.querySelector('.label')!.textContent = info.label;
+	// the reporter's own words when there are any; long ones are cut short in CSS
+	el.querySelector('.label')!.textContent = hazardTitle(hazard);
 	// the same icon the Report sheet and the hazard card use for this type
 	const icon = mount(info.icon, {
 		target: el.querySelector('.glyph')!,

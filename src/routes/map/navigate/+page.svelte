@@ -19,6 +19,7 @@
 		Play,
 		X,
 		ChevronLeft,
+		ChevronRight,
 		Settings,
 		Square,
 		TriangleAlert,
@@ -255,6 +256,22 @@
 	/** …and what they are: "1 closure and 2 hazards". */
 	const hazardText = (r: Route | null) =>
 		r ? describeHazards(hazardsOnRoute(r.coordinates, hazards.list)) : '';
+
+	/**
+	 * The reports a route passes, in the order you'd meet them, each with how far
+	 * along the route it is (metres). Lets the route screens say what each one is
+	 * in the reporter's words, so you can judge a route before you pick it.
+	 */
+	function hazardsAlong(r: Route | null): { h: Hazard; at: number }[] {
+		if (!r || r.coordinates.length < 2) return [];
+		const line = r.coordinates;
+		const cum = cumulative(line);
+		return hazardsOnRoute(line, hazards.list)
+			.map((h) => ({ h, at: cum[nearestIndex(line, [h.lng, h.lat])] }))
+			.sort((a, b) => a.at - b.at);
+	}
+	/** most reports to spell out on one route-choice row before "+N more" */
+	const CHOICE_HAZARDS_MAX = 3;
 
 	/** Bike parking around the destination, if the setting is on (non-fatal if it fails). */
 	async function loadParking(dest: Place) {
@@ -925,6 +942,7 @@
 		</div>
 		<ul class="choices">
 			{#each mapView.alternatives as r, i (r)}
+				{@const along = hazardsAlong(r)}
 				<li>
 					<button
 						type="button"
@@ -950,11 +968,24 @@
 						{:else if r.source === 'onemap'}
 							<span class="choice-roads">OneMap cycling route (uses park connectors)</span>
 						{/if}
-						{#if hazardCount(r)}
+						{#if along.length}
 							<span class="choice-hazards">
 								<TriangleAlert size={13} />
 								{hazardText(r)} on the way
 							</span>
+							<!-- what each one is, in the reporter's words: "Hazard" alone is too vague -->
+							{#each along.slice(0, CHOICE_HAZARDS_MAX) as { h } (h.id)}
+								<span class="choice-hazard">
+									<HazardBadge kind={h.kind} size={18} />
+									<span class="choice-hazard-text">
+										<strong>{kindLabel(h.kind)}</strong>{#if h.description.trim()}
+											· {h.description}{/if}
+									</span>
+								</span>
+							{/each}
+							{#if along.length > CHOICE_HAZARDS_MAX}
+								<span class="choice-hazard more">+{along.length - CHOICE_HAZARDS_MAX} more</span>
+							{/if}
 						{:else if mapView.alternatives.some((o) => blockingCount(o) > 0)}
 							<span class="choice-hazards avoids">
 								<OctagonAlert size={13} /> Avoids reported hazards
@@ -1005,6 +1036,27 @@
 						</button>
 					{/if}
 				</div>
+				<!-- each report on the route, in the order you'd meet it: tap for the photo -->
+				<ul class="route-hazards" aria-label="Reports on this route">
+					{#each hazardsAlong(mapView.route) as { h, at } (h.id)}
+						<li>
+							<button type="button" onclick={() => (hazards.viewing = h)}>
+								<HazardBadge kind={h.kind} size={32} />
+								<span class="rh-text">
+									<span class="rh-head">
+										<strong>{kindLabel(h.kind)}</strong>
+										<small>{at < 50 ? 'at the start' : `after ${formatDistance(at)}`}</small>
+									</span>
+									<span class="rh-desc" class:none={!h.description.trim()}>
+										{h.description.trim() ||
+											(h.photo_url ? 'No description — tap to see the photo' : 'No description')}
+									</span>
+								</span>
+								<ChevronRight size={18} />
+							</button>
+						</li>
+					{/each}
+				</ul>
 			{/if}
 			<div class="start">
 				<Button block disabled={planning} onclick={startNavigation}>
@@ -1355,6 +1407,81 @@
 	}
 	.choice-hazards.avoids {
 		color: var(--accent);
+	}
+	/* one line per report under the count: type badge, type, the reporter's words */
+	.choice-hazard {
+		grid-column: 1 / -1;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		font-size: var(--fs-xs);
+		line-height: 1.3;
+	}
+	.choice-hazard-text {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.choice-hazard.more {
+		padding-left: 24px;
+		opacity: 0.8;
+	}
+	/* ── Reports on the planned route: tap one for its photo ───────── */
+	.route-hazards {
+		list-style: none;
+		margin: calc(-1 * var(--sp-1)) 0 var(--sp-3);
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-2);
+	}
+	.route-hazards button {
+		width: 100%;
+		min-height: var(--tap);
+		display: flex;
+		align-items: center;
+		gap: var(--sp-3);
+		padding: var(--sp-2) var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		color: var(--text);
+		text-align: left;
+		cursor: pointer;
+	}
+	.route-hazards button:active {
+		background: var(--surface-2);
+	}
+	.rh-text {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.rh-head {
+		display: flex;
+		align-items: baseline;
+		gap: var(--sp-2);
+	}
+	.rh-head small {
+		color: var(--text-muted);
+		font-size: var(--fs-xs);
+	}
+	/* the reporter's words, up to two lines */
+	.rh-desc {
+		font-size: var(--fs-sm);
+		overflow-wrap: anywhere;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+	.rh-desc.none {
+		color: var(--text-muted);
 	}
 	/* "Avoid them" inside the hazard warning */
 	.hazard-warning span {

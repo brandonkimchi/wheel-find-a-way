@@ -32,7 +32,7 @@
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { hazardsOnRoute, type Hazard } from '#lib/services/hazards.ts';
+	import { hazardsOnRoute } from '#lib/services/hazards.ts';
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
 	import { createHazardMarker, type HazardMarker } from './hazardMarker.ts';
@@ -516,9 +516,6 @@
 		if (mapReady && auth.user) loadHazards();
 	});
 
-	/** the hazard pin you tapped: its card shows the photo and details */
-	let viewingHazard = $state<Hazard | null>(null);
-
 	/** below this zoom, hazard pins hide their labels (unless they're on the route) */
 	const HAZARD_LABEL_ZOOM = 13;
 	let zoomedOut = $state(false);
@@ -538,7 +535,8 @@
 				hazard: h,
 				onRoute: onRoute.has(h.id),
 				focus: h.id === mapView.focusHazardId,
-				onSelect: () => (viewingHazard = h)
+				// the card (photo and details) is drawn below, from hazards.viewing
+				onSelect: () => (hazards.viewing = h)
 			});
 			m.marker.addTo(map);
 			hazardMarkers.push(m);
@@ -673,8 +671,8 @@
 		at={() => location.position ?? (map ? map.getCenter().toArray() : null)}
 	/>
 
-	{#if viewingHazard}
-		<HazardCard hazard={viewingHazard} onclose={() => (viewingHazard = null)} />
+	{#if hazards.viewing}
+		<HazardCard hazard={hazards.viewing} onclose={() => (hazards.viewing = null)} />
 	{/if}
 </div>
 

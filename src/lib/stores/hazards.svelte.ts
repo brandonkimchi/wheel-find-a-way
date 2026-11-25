@@ -8,6 +8,11 @@ class HazardStore {
 	list = $state<Hazard[]>([]);
 	/** hazards you've already answered, so you aren't asked twice */
 	answered = $state(new Set<string>());
+	/**
+	 * The report whose card is open over the map (photo, description, how fresh).
+	 * Set by tapping its pin, or its row in Navigate's "on this route" list.
+	 */
+	viewing = $state<Hazard | null>(null);
 	#lastBox: [LngLat, LngLat] | null = null;
 	/** the map view that #lastBox was padded from */
 	#lastView: [LngLat, LngLat] | null = null;

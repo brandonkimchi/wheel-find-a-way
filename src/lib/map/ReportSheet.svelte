@@ -1,5 +1,8 @@
 <script lang="ts">
 	// Report flow: pick a type → take a photo (required) → optional description → Report.
+	// The description has a visible label, an example for the chosen type, and one-tap
+	// phrases: at the presentation people asked for "a description on hazards" without
+	// noticing the unlabelled box that was already there.
 	// The photo came out of usability testing: text alone didn't say what the hazard
 	// was or how bad, and a photo lets other riders check it for themselves.
 	// The report is pinned where the rider is (or the map centre without GPS).
@@ -8,6 +11,7 @@
 	import { resolve } from '$app/paths';
 	import {
 		deleteHazard,
+		DESCRIPTION_MAX,
 		HAZARD_KINDS,
 		ReportError,
 		reportHazard,
@@ -76,6 +80,24 @@
 		if (!file) return;
 		if (!isJpgOrPng(file)) return toast.show(PHOTO_TYPE_MESSAGE, 3000);
 		setPhoto(file);
+	}
+
+	const hasPhrase = (phrase: string) => description.toLowerCase().includes(phrase.toLowerCase());
+
+	/** Tap a quick phrase to add it to the description; tap it again to take it out. */
+	function togglePhrase(phrase: string) {
+		failure = null;
+		if (hasPhrase(phrase)) {
+			const at = description.toLowerCase().indexOf(phrase.toLowerCase());
+			description = (description.slice(0, at) + description.slice(at + phrase.length))
+				.replace(/\.\s*\./g, '.') // "A. . B" → "A. B"
+				.replace(/^[\s.]+|[\s.]+$/g, ''); // no stray dots at either end
+			return;
+		}
+		const now = description.trim();
+		const next = now ? `${now.replace(/\.$/, '')}. ${phrase}` : phrase;
+		if (next.length > DESCRIPTION_MAX) return toast.show('The description is full');
+		description = next;
 	}
 
 	function close() {
@@ -205,12 +227,32 @@
 					<span>Take a photo <small>(required)</small></span>
 				{/if}
 			</label>
-			<label class="visually-hidden" for="hazard-desc">Description</label>
+			<div class="desc-head">
+				<label for="hazard-desc">Describe it <small>(optional)</small></label>
+				<small aria-hidden="true">{description.length}/{DESCRIPTION_MAX}</small>
+			</div>
+			{#if chosen.phrases.length}
+				<div class="phrases" role="group" aria-label="Quick descriptions">
+					{#each chosen.phrases as phrase (phrase)}
+						<button
+							type="button"
+							class="phrase"
+							class:on={hasPhrase(phrase)}
+							aria-pressed={hasPhrase(phrase)}
+							disabled={sending}
+							onclick={() => togglePhrase(phrase)}
+						>
+							{phrase}
+						</button>
+					{/each}
+				</div>
+			{/if}
 			<textarea
 				id="hazard-desc"
-				placeholder="Add a description (optional)"
-				maxlength="280"
-				rows="3"
+				placeholder={chosen.hint}
+				maxlength={DESCRIPTION_MAX}
+				rows="2"
+				disabled={sending}
 				bind:value={description}></textarea>
 			{#if failure}
 				<p class="failure" role="alert">{failure}</p>
@@ -248,6 +290,9 @@
 		background: var(--surface);
 		box-shadow: var(--shadow);
 		z-index: 31;
+		/* never taller than the map; scroll inside on a short phone */
+		max-height: calc(100% - var(--sp-3) * 2);
+		overflow-y: auto;
 	}
 	.head {
 		display: flex;
@@ -349,6 +394,52 @@
 	.photo:focus-within {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
+	}
+	/* "Describe it (optional)" with the character count on the right */
+	.desc-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		margin-bottom: var(--sp-2);
+		font-weight: 700;
+	}
+	.desc-head small {
+		color: var(--text-muted);
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+	}
+	/* one-tap phrases: a single row that scrolls sideways, so the sheet stays short */
+	.phrases {
+		display: flex;
+		gap: var(--sp-2);
+		margin-bottom: var(--sp-2);
+		padding-bottom: 2px;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.phrases::-webkit-scrollbar {
+		display: none;
+	}
+	.phrase {
+		flex: none;
+		min-height: 36px;
+		padding: 0 var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font-size: var(--fs-sm);
+		font-weight: 600;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.phrase.on {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	.phrase:disabled {
+		opacity: 0.6;
 	}
 	textarea {
 		width: 100%;

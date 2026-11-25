@@ -20,7 +20,14 @@ type KindInfo = {
 	ink: string;
 	/** the type inside a sentence, one and many: "around the closure", "passes 2 closures" */
 	noun: [one: string, many: string];
+	/** an example description, shown in the empty box so people know what to write */
+	hint: string;
+	/** common descriptions, offered as one-tap chips so nobody has to type mid-ride */
+	phrases: string[];
 };
+
+/** Longest description the Report sheet accepts. */
+export const DESCRIPTION_MAX = 280;
 
 /**
  * The report types offered in the Report sheet, in the sketch's order. Bad Weather
@@ -35,7 +42,9 @@ export const HAZARD_KINDS: KindInfo[] = [
 		icon: TriangleAlert,
 		color: '#f2b100',
 		ink: '#1c2420',
-		noun: ['hazard', 'hazards']
+		noun: ['hazard', 'hazards'],
+		hint: 'e.g. Big pothole on the left side',
+		phrases: ['Pothole', 'Fallen tree', 'Slippery', 'Broken glass', 'Flooded']
 	},
 	{
 		kind: 'closure',
@@ -43,7 +52,9 @@ export const HAZARD_KINDS: KindInfo[] = [
 		icon: Ban,
 		color: '#d5312b',
 		ink: '#ffffff',
-		noun: ['closure', 'closures']
+		noun: ['closure', 'closures'],
+		hint: 'e.g. Path fenced off until the bridge',
+		phrases: ['Whole path blocked', 'Can walk the bike past', 'Use the road instead']
 	},
 	{
 		kind: 'construction',
@@ -51,7 +62,9 @@ export const HAZARD_KINDS: KindInfo[] = [
 		icon: Construction,
 		color: '#c85a00',
 		ink: '#ffffff',
-		noun: ['construction site', 'construction sites']
+		noun: ['construction site', 'construction sites'],
+		hint: 'e.g. Works take up half the path',
+		phrases: ['Whole path blocked', 'Narrow gap', 'Walk your bike']
 	},
 	{
 		kind: 'map_issue',
@@ -59,7 +72,9 @@ export const HAZARD_KINDS: KindInfo[] = [
 		icon: MapPinOff,
 		color: '#6b4fbb',
 		ink: '#ffffff',
-		noun: ['map issue', 'map issues']
+		noun: ['map issue', 'map issues'],
+		hint: "e.g. The map shows a path, but there's a wall",
+		phrases: ['No path here', 'Path missing from the map', 'Wrong turn shown']
 	},
 	{
 		kind: 'other',
@@ -67,7 +82,9 @@ export const HAZARD_KINDS: KindInfo[] = [
 		icon: Ellipsis,
 		color: '#5f6d66',
 		ink: '#ffffff',
-		noun: ['other report', 'other reports']
+		noun: ['other report', 'other reports'],
+		hint: 'What should other riders know?',
+		phrases: ['Crowded', 'Poor lighting']
 	}
 ];
 
@@ -78,7 +95,9 @@ const RETIRED_KINDS: KindInfo[] = [
 		icon: CloudRain,
 		color: '#1f7a8c',
 		ink: '#ffffff',
-		noun: ['bad weather report', 'bad weather reports']
+		noun: ['bad weather report', 'bad weather reports'],
+		hint: '',
+		phrases: []
 	}
 ];
 
@@ -87,6 +106,15 @@ export const kindInfo = (kind: HazardKind): KindInfo =>
 	[...HAZARD_KINDS, ...RETIRED_KINDS].find((k) => k.kind === kind) ?? HAZARD_KINDS[0];
 
 export const kindLabel = (kind: HazardKind) => kindInfo(kind).label;
+
+/**
+ * What a report's pin says on the map: the reporter's own words when they gave
+ * any ("Pothole. Slippery"), else just the type. Presentation feedback: a pin
+ * that only says "Hazard" is too vague to decide whether to take a route past it.
+ * (The pin's colour and icon already show the type.)
+ */
+export const hazardTitle = (h: Pick<Hazard, 'kind' | 'description'>) =>
+	h.description.trim() || kindLabel(h.kind);
 
 /** The type as it reads inside a sentence: "closure", "construction site". */
 export const kindNoun = (kind: HazardKind) => kindInfo(kind).noun[0];
