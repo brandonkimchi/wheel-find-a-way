@@ -1,8 +1,18 @@
 <script lang="ts">
 	// Compact route card from the Follow Route sketch: author, name, km · time, rating,
 	// comments, save and share on the left; the route thumbnail on the right.
+	// With `onshow`, the card can also be picked: a "show on map" button draws the
+	// route on the map above the list, and the picked card is highlighted.
 	import { resolve } from '$app/paths';
-	import { Bike, Bookmark, MapPin, MessageSquare, Share, Star } from '@lucide/svelte';
+	import {
+		Bike,
+		Bookmark,
+		Map as MapIcon,
+		MapPin,
+		MessageSquare,
+		Share,
+		Star
+	} from '@lucide/svelte';
 	import Avatar from './Avatar.svelte';
 	import RouteThumb from './RouteThumb.svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
@@ -10,13 +20,20 @@
 	import { shareRoute } from '#lib/services/share.ts';
 	import { bookmarks } from '#lib/stores/bookmarks.svelte.ts';
 
-	let { route }: { route: SavedRoute } = $props();
+	interface Props {
+		route: SavedRoute;
+		/** this card's route is the one drawn on the map */
+		selected?: boolean;
+		/** given: adds a "show on map" button that calls it */
+		onshow?: () => void;
+	}
+	let { route, selected = false, onshow }: Props = $props();
 
 	const href = $derived(resolve('/map/routes/[id]', { id: route.id }));
 	const saved = $derived(bookmarks.has(route.id));
 </script>
 
-<article class="card">
+<article class="card" class:selected data-route={route.id}>
 	<div class="info">
 		<a class="author" href={resolve('/people/[id]', { id: route.user_id })}>
 			<Avatar url={route.author?.avatar_url} size={20} />
@@ -56,10 +73,22 @@
 			>
 				<Share size={16} />
 			</button>
+			{#if onshow}
+				<button
+					type="button"
+					class="round"
+					class:on={selected}
+					aria-label="Show {route.name} on the map"
+					aria-pressed={selected}
+					onclick={onshow}
+				>
+					<MapIcon size={16} />
+				</button>
+			{/if}
 		</div>
 	</div>
 	<a class="thumb" {href} aria-label="Open {route.name}">
-		<RouteThumb path={thumbPath(route.coordinates)} />
+		<RouteThumb path={thumbPath(route.coordinates)} id={route.id} coords={route.coordinates} />
 	</a>
 </article>
 
@@ -70,6 +99,11 @@
 		padding: var(--sp-3);
 		border-bottom: 1px solid var(--border);
 		background: var(--surface);
+	}
+	/* the route drawn on the map above the list */
+	.card.selected {
+		background: var(--accent-soft);
+		box-shadow: inset 4px 0 0 var(--accent);
 	}
 	.info {
 		flex: 1;

@@ -60,6 +60,8 @@
 		getRoute(id)
 			.then((r) => {
 				route = r;
+				// someone's route, being looked over: mark where it starts and ends
+				mapView.showEnds = true;
 				mapView.setRoute(toMapRoute(r), true);
 			})
 			.catch((e) => {

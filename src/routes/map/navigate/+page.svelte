@@ -20,6 +20,8 @@
 		X,
 		ChevronLeft,
 		ChevronRight,
+		Footprints,
+		LocateFixed,
 		Settings,
 		Square,
 		TriangleAlert,
@@ -76,7 +78,7 @@
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { ride, saveRecording } from '#lib/stores/ride.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
-	import type { LngLat, Place, Route } from '#lib/types.ts';
+	import type { BikeParking, LngLat, Place, Route } from '#lib/types.ts';
 
 	let query = $state('');
 	let planning = $state(false);
@@ -89,22 +91,38 @@
 	let showSettings = $state(false);
 	/** OneMap place search results for what's typed */
 	let results = $state<Place[]>([]);
+	/** a search for what's typed is still on its way (so "no places found" isn't said too early) */
+	let searching = $state(false);
 
 	// Search places as you type, after a short pause.
 	$effect(() => {
 		const q = query.trim();
 		if (q.length < 2) {
 			results = [];
+			searching = false;
 			return;
 		}
+		searching = true;
 		const t = setTimeout(() => {
 			searchPlaces(q)
 				.then((r) => {
 					if (query.trim() === q) results = r;
 				})
-				.catch((e) => console.error('Place search failed:', e));
+				.catch((e) => {
+					console.error('Place search failed:', e);
+					if (query.trim() === q) results = [];
+				})
+				.finally(() => {
+					if (query.trim() === q) searching = false;
+				});
 		}, 300);
 		return () => clearTimeout(t);
+	});
+
+	// Typing in the search box while the shared-bike list is up means "I want to
+	// search now": put the list away, or the results would have nowhere to show.
+	$effect(() => {
+		if (rental && !destination && query.trim()) endRental(true);
 	});
 
 	/** your recent destinations (from your account) */
@@ -142,9 +160,105 @@
 		}
 	}
 
-	/** Where the ride starts: live GPS if we have it, else the demo origin. */
+	// ── Where the ride starts ────────────────────────────────────────────────
+	// Presentation feedback: let the rider pick the start, e.g. to plan tomorrow's
+	// ride from home. By default it's where you are.
+	/** a start picked instead of where you are; null = "My location" */
+	let customStart = $state<Place | null>(null);
+	/** the search box is choosing the start right now, not the destination */
+	let pickingStart = $state(false);
+	/** the destination to plan again once a new start is picked ("Change" on a planned route) */
+	let replanTo: Place | null = null;
+
+	/** Where the route is planned from: the picked start, else live GPS, else the demo origin. */
 	function startPlace(): Place {
-		return location.bestPlace;
+		return customStart ?? location.bestPlace;
+	}
+
+	/** A place picked from the lists: the start if that's what's being chosen, else the destination. */
+	function choosePlace(p: Place) {
+		if (pickingStart) setStart(p);
+		else planTo(p);
+	}
+
+	/** Use this start (null = back to "My location"), and re-plan if a route was waiting for it. */
+	function setStart(p: Place | null) {
+		customStart = p;
+		pickingStart = false;
+		query = '';
+		const dest = replanTo;
+		replanTo = null;
+		if (dest) planTo(dest, true);
+		else toast.show(p ? `Starting from ${p.name}` : 'Starting from your location');
+	}
+
+	/** "Change" on a planned route: pick another start, then plan to the same place again. */
+	function changeStart() {
+		const dest = destination;
+		reset();
+		replanTo = dest;
+		pickingStart = true;
+	}
+
+	/** Stop choosing a start; a route that was waiting for it is planned as it was. */
+	function cancelPickingStart() {
+		pickingStart = false;
+		query = '';
+		const dest = replanTo;
+		replanTo = null;
+		if (dest) planTo(dest, true);
+	}
+
+	// ── Getting to where a route starts ──────────────────────────────────────
+	// A route can start somewhere you aren't: someone's shared route (Follow Route),
+	// or a start you picked. Pressing Start there began the directions as if you were
+	// already on it. Now the app offers to take you to the start first, and begins
+	// the route itself when you arrive.
+
+	/** Further than this from where the route starts, offer to ride there first (metres). */
+	const START_FAR_M = 150;
+	/** the route waiting to be ridden, while you're on your way to its start */
+	let pendingRoute = $state<Route | null>(null);
+	/**
+	 * Metres from you to where the route on the map starts. 0 when that doesn't
+	 * apply: no route, the walk to a shared bike, or already riding to a start.
+	 */
+	const startAway = $derived.by(() => {
+		const line = mapView.route?.coordinates;
+		if (!line || line.length < 2 || rental || pendingRoute) return 0;
+		return distance(location.best, line[0]);
+	});
+
+	/** "Ride to the start first": directions from where you are to the route's first point. */
+	async function rideToStart() {
+		const target = mapView.route;
+		if (!target) return;
+		planning = true;
+		try {
+			const start: Place = { name: 'the start of the route', coord: target.coordinates[0] };
+			const leg = await fetchRoute(location.bestPlace, start);
+			choosing = false;
+			mapView.confirmAlternative();
+			pendingRoute = target;
+			mapView.setRoute(leg, true);
+			startNavigation();
+		} catch (e) {
+			console.error('Route to the start failed:', e);
+			toast.show(routingError(e, 'Could not find a way to the start'));
+		} finally {
+			planning = false;
+		}
+	}
+
+	/** At the start: switch to the route that was waiting and begin its directions. */
+	function startPending() {
+		const route = pendingRoute;
+		if (!route) return;
+		pendingRoute = null;
+		mapView.stopNavigation();
+		destination = route.to;
+		mapView.setRoute(route, false);
+		startNavigation();
 	}
 
 	/** Look up a typed query against the recent places and preset destinations. */
@@ -354,6 +468,80 @@
 		}
 	}
 
+	// ── Rent a shared bike near me ───────────────────────────────────────────
+	// Presentation feedback: help a rider with no bike get to one. Shared bikes
+	// (dockless) have to be left at public bike parking, so that's where they're
+	// found. LTA publishes where that parking is, but nobody publishes how many
+	// shared bikes are at each spot right now, so the app says so plainly and
+	// sends the rider to the operator's app for that.
+	/** looking for a shared bike: nearby spots listed, routes are on foot */
+	let rental = $state(false);
+	/** the spots found near you (null while loading) */
+	let rentalSpots = $state<BikeParking[] | null>(null);
+	/** how far around you to look (km): a walkable distance */
+	const RENTAL_DIST_KM = 0.8;
+	/** LTA rack types where shared bikes are usually left, in plain words (HDB racks are residents' own) */
+	const SHARED_SPOT: Record<string, string> = {
+		'Yellow Box': 'Yellow box',
+		MRT_RACKS: 'MRT bike racks'
+	};
+	/** The bike-sharing companies licensed in Singapore, for the "unlock with" hint. */
+	const BIKE_SHARE_APPS = [
+		{ name: 'Anywheel', url: 'https://www.anywheel.sg/' },
+		{ name: 'HelloRide', url: 'https://www.helloride-global.com/' }
+	];
+
+	/** "Rent a bike near me": show where shared bikes are parked around you. */
+	async function rentalNearMe() {
+		rental = true;
+		rentalSpots = null;
+		showPopular = false;
+		const here = location.best;
+		try {
+			const all = await fetchBikeParking(here, RENTAL_DIST_KM);
+			const shared = all.filter((s) => s.rackType in SHARED_SPOT);
+			// nothing of the usual kind nearby: any public bike parking is still worth a look
+			rentalSpots = (shared.length ? shared : all).sort(
+				(a, b) => distance(here, a.coord) - distance(here, b.coord)
+			);
+			mapView.parking = rentalSpots;
+			mapView.selectedParking = null;
+		} catch (e) {
+			console.error('Shared-bike parking lookup failed:', e);
+			toast.show('Could not look for shared bikes near you');
+			rental = false;
+		}
+	}
+
+	/** Walk to a shared-bike spot: a route on foot from where you are. */
+	async function walkTo(index: number) {
+		const spot = mapView.parking[index];
+		if (!spot) return;
+		lastRoutedParking = index;
+		planning = true;
+		choosing = false;
+		mapView.confirmAlternative();
+		destination = { name: spot.description, coord: spot.coord };
+		try {
+			const route = await fetchRoute(location.bestPlace, destination, 'walk');
+			mapView.setRoute(route, true);
+		} catch (e) {
+			console.error('Walking route failed:', e);
+			toast.show(routingError(e, 'Could not find a way to walk there'));
+			destination = null;
+			mapView.selectedParking = null;
+		} finally {
+			planning = false;
+		}
+	}
+
+	/** Leave "rent a bike": back to the plain search screen (`keepQuery`: mid-typing a search). */
+	function endRental(keepQuery = false) {
+		const typed = query;
+		reset();
+		if (keepQuery) query = typed;
+	}
+
 	// Selecting a parking spot — from the panel list OR by tapping its map
 	// marker — reroutes to it. Tracking lastRoutedParking means a map tap and a
 	// list tap for the same spot only fetch once, and the null reset is ignored.
@@ -366,13 +554,16 @@
 		// untrack so only selectedParking is a dependency — updating the parking
 		// list or route inside routeToParking must not re-trigger this effect.
 		untrack(() => {
-			if (sel !== lastRoutedParking) routeToParking(sel);
+			if (sel === lastRoutedParking) return;
+			// looking for a shared bike: walk there; otherwise ride there
+			if (rental) walkTo(sel);
+			else routeToParking(sel);
 		});
 	});
 
 	function onSubmit(v: string) {
 		const dest = results[0] ?? resolveQuery(v);
-		if (dest) planTo(dest);
+		if (dest) choosePlace(dest);
 		else if (v.trim()) toast.show(`No place found for “${v.trim()}”`);
 	}
 
@@ -478,6 +669,13 @@
 	function endNavigation() {
 		mapView.stopNavigation();
 		obstruction = null;
+		// Stopped on the way to a route's start: show that route again, not the way there.
+		if (pendingRoute) {
+			const route = pendingRoute;
+			pendingRoute = null;
+			destination = route.to;
+			mapView.setRoute(route, true);
+		}
 		// A simulated rider stays where the ride ended, so a recording can be stopped there.
 		if (navSettings.simulate) location.stop();
 	}
@@ -634,7 +832,8 @@
 		if (!h || !route) return;
 		bypassing = true;
 		try {
-			const from = startPlace();
+			// from where the rider is now (not a start picked while planning)
+			const from = location.bestPlace;
 			const options = await fetchRouteOptions(from, route.to, [
 				avoidSpot(route.coordinates, h, from.coord)
 			]);
@@ -698,6 +897,11 @@
 		destination = null;
 		choosing = false;
 		query = '';
+		pickingStart = false;
+		replanTo = null;
+		pendingRoute = null;
+		rental = false;
+		rentalSpots = null;
 		mapView.clear();
 	}
 
@@ -786,6 +990,23 @@
 	<div class="hazard-ask" role="status"><p>Thank you for reporting</p></div>
 {/if}
 
+<!-- How to get a shared bike once you're at the parking: the app can't unlock one
+     itself, so it points to the companies that can. -->
+{#snippet unlockHint()}
+	<div class="unlock">
+		<p>
+			Unlock a bike with a bike-sharing app. This app can't see how many bikes are here right now.
+		</p>
+		<div class="apps">
+			{#each BIKE_SHARE_APPS as app (app.name)}
+				<!-- an outside website, not an app page: nothing to resolve -->
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+				<a href={app.url} target="_blank" rel="noopener noreferrer">{app.name}</a>
+			{/each}
+		</div>
+	</div>
+{/snippet}
+
 <Panel>
 	{#if mapView.navigating && mapView.route}
 		<!-- ── Navigating: turn-by-turn directions ─────────────────────── -->
@@ -793,7 +1014,17 @@
 			<div class="arrived" role="status">
 				<Flag size={28} />
 				<div class="turn-text">
-					<span class="instruction">You've arrived at {mapView.route.to.name}</span>
+					{#if pendingRoute}
+						<span class="instruction">You're at the start of the route</span>
+						<span class="turn-dist">
+							{formatDistance(pendingRoute.distance)} to {pendingRoute.to.name}
+						</span>
+					{:else}
+						<span class="instruction">You've arrived at {mapView.route.to.name}</span>
+					{/if}
+					{#if rental}
+						<span class="turn-dist">Shared bikes are parked here.</span>
+					{/if}
 					{#if ride.recording}
 						<span class="turn-dist"
 							>{ride.paused ? 'Recording paused' : 'Recording'} · {ride.clock} · {(
@@ -803,8 +1034,26 @@
 					{/if}
 				</div>
 			</div>
+			{#if rental}
+				{@render unlockHint()}
+			{/if}
 			<div class="arrived-actions">
-				{#if ride.recording}
+				{#if pendingRoute}
+					<!-- rode to the start: now the route itself -->
+					<Button block onclick={startPending}><Play size={18} /> Start the route</Button>
+					<Button block variant="secondary" onclick={endNavigation}>Not now</Button>
+				{:else if rental}
+					<!-- got the bike: on to the search screen to say where you're riding -->
+					<Button
+						block
+						onclick={() => {
+							endNavigation();
+							reset();
+						}}
+					>
+						I have a bike — choose where to ride
+					</Button>
+				{:else if ride.recording}
 					<Button block onclick={finishRide}><Square size={16} /> Finish &amp; save ride</Button>
 					<Button block variant="secondary" onclick={endNavigation}>Done, keep recording</Button>
 				{:else}
@@ -825,6 +1074,11 @@
 					<Square size={16} /> End
 				</button>
 			</div>
+			{#if pendingRoute}
+				<p class="pending-note" role="status">
+					On the way to the start. The route to {pendingRoute.to.name} begins when you get there.
+				</p>
+			{/if}
 			{#if ride.recording}
 				<!-- the ride being recorded (Record route setting, or started on Ride & Record):
 				     pause it for a break without leaving the directions -->
@@ -1000,7 +1254,7 @@
 		<!-- ── Planned route: summary, start, parking ──────────────────── -->
 		<div class="plan-head">
 			<div>
-				<span class="to-label">Route to</span>
+				<span class="to-label">{rental ? 'Walk to' : 'Route to'}</span>
 				<h2>{destination.name}</h2>
 			</div>
 			<button class="clear" type="button" aria-label="Clear route" onclick={reset}>
@@ -1008,10 +1262,21 @@
 			</button>
 		</div>
 
+		<!-- where it starts, and a way to change that (not for a saved route's fixed line,
+		     nor the walk to a shared bike, which always starts where you are) -->
+		{#if mapView.route && mapView.route.source !== 'saved' && !rental}
+			<p class="from-line">
+				<LocateFixed size={15} />
+				<span>From <strong>{mapView.route.from.name}</strong></span>
+				<button type="button" disabled={planning} onclick={changeStart}>Change</button>
+			</p>
+		{/if}
+
 		{#if mapView.route}
 			<p class="summary">
+				{#if rental}<Footprints size={16} />{/if}
 				<strong>{formatDistance(mapView.route.distance)}</strong>
-				· {formatDuration(mapView.route.duration)}
+				· {formatDuration(mapView.route.duration)}{rental ? ' walk' : ''}
 				<span class="src"
 					>{mapView.route.source === 'onemap' ? 'OneMap' : mapView.route.source}</span
 				>
@@ -1058,18 +1323,37 @@
 					{/each}
 				</ul>
 			{/if}
-			<div class="start">
-				<Button block disabled={planning} onclick={startNavigation}>
-					<Play size={18} /> Start navigation
-				</Button>
-			</div>
+			{#if startAway > START_FAR_M}
+				<!-- the route begins somewhere else: get there first, or start regardless -->
+				<p class="from-note">
+					This route starts {formatDistance(startAway)} from where you are now.
+				</p>
+				<div class="start two">
+					<Button block disabled={planning} onclick={rideToStart}>
+						<MapPin size={18} /> Ride to the start first
+					</Button>
+					<Button block variant="secondary" disabled={planning} onclick={startNavigation}>
+						Start navigation anyway
+					</Button>
+				</div>
+			{:else}
+				<div class="start">
+					<Button block disabled={planning} onclick={startNavigation}>
+						<Play size={18} /> Start navigation
+					</Button>
+				</div>
+			{/if}
 		{:else if planning}
 			<p class="summary muted">Planning your ride…</p>
 		{/if}
 
+		{#if rental}
+			{@render unlockHint()}
+		{/if}
 		<h3>
-			<ParkingSquare size={18} /> Bike parking near {destination.name}
-			{#if mapView.selectedParking != null}
+			<ParkingSquare size={18} />
+			{rental ? 'Other shared-bike parking nearby' : `Bike parking near ${destination.name}`}
+			{#if mapView.selectedParking != null && !rental}
 				<button class="back-parking" type="button" onclick={backToDestination}>
 					<ChevronLeft size={16} /> Back to route
 				</button>
@@ -1088,7 +1372,12 @@
 						<span class="text">
 							<span class="name">{spot.description}</span>
 							<span class="meta">
-								{spot.rackCount} racks · {spot.sheltered ? 'Sheltered' : 'Open'}
+								{#if rental}
+									{SHARED_SPOT[spot.rackType] ?? 'Bike parking'} ·
+									{formatDistance(distance(location.best, spot.coord))} away
+								{:else}
+									{spot.rackCount} racks · {spot.sheltered ? 'Sheltered' : 'Open'}
+								{/if}
 							</span>
 						</span>
 					</button>
@@ -1102,31 +1391,105 @@
 	{:else}
 		<!-- ── Idle: search + recent + parking near me ─────────────────── -->
 		<SearchBar
-			placeholder="Where to?"
+			placeholder={pickingStart ? 'Start from where?' : 'Where to?'}
 			bind:value={query}
 			onback={() => goto(resolve('/map'))}
 			onsubmit={onSubmit}
 			onsettings={() => (showSettings = true)}
 		/>
 
-		<div class="chips">
-			<Chip label="Saved" icon={Bookmark} onclick={() => goto(resolve('/profile/saved'))} />
-			<Chip label="Parking near me" icon={ParkingSquare} onclick={parkingNearMe} />
-			<Chip label={showPopular ? 'Recent' : 'Popular Spots'} icon={Flame} onclick={togglePopular} />
-		</div>
+		<!-- Where the ride starts. Tap to pick another place; the lists below then
+		     choose the start instead of the destination. -->
+		{#if pickingStart}
+			<div class="from-row picking" role="status">
+				<LocateFixed size={18} />
+				<span class="from-text">Search or pick a place to start from</span>
+				<button type="button" onclick={() => setStart(null)}>My location</button>
+				<button type="button" aria-label="Cancel choosing a start" onclick={cancelPickingStart}>
+					<X size={18} />
+				</button>
+			</div>
+		{:else if !rental}
+			<button
+				type="button"
+				class="from-row"
+				onclick={() => {
+					pickingStart = true;
+					query = '';
+				}}
+			>
+				<LocateFixed size={18} />
+				<span class="from-text">From <strong>{customStart?.name ?? 'My location'}</strong></span>
+				<span class="from-change">Change</span>
+			</button>
+		{/if}
 
-		{#if query.trim().length >= 2}
+		{#if !pickingStart && !rental}
+			<div class="chips">
+				<Chip label="Saved" icon={Bookmark} onclick={() => goto(resolve('/profile/saved'))} />
+				<Chip label="Rent a bike near me" icon={Bike} onclick={rentalNearMe} />
+				<Chip label="Parking near me" icon={ParkingSquare} onclick={parkingNearMe} />
+				<Chip
+					label={showPopular ? 'Recent' : 'Popular Spots'}
+					icon={Flame}
+					onclick={togglePopular}
+				/>
+			</div>
+		{/if}
+
+		{#if rental}
+			<!-- ── Rent a shared bike: where they're parked near you ───────── -->
+			<div class="sheet-head">
+				<h2>Shared bikes near you</h2>
+				<button class="clear" type="button" aria-label="Close" onclick={() => endRental()}>
+					<X size={22} />
+				</button>
+			</div>
+			<p class="rental-note">
+				Shared bikes are left at public bike parking like these. This app can't see how many are
+				there right now, so check the bike-sharing app before you walk over.
+			</p>
+			<ul class="parking">
+				{#if rentalSpots === null}
+					<li class="empty">Looking for shared-bike parking…</li>
+				{:else}
+					{#each rentalSpots as spot, i (spot.description + i)}
+						<li>
+							<button type="button" class="spot" onclick={() => (mapView.selectedParking = i)}>
+								<Bike size={18} />
+								<span class="text">
+									<span class="name">{spot.description}</span>
+									<span class="meta">
+										{SHARED_SPOT[spot.rackType] ?? 'Bike parking'} ·
+										{formatDistance(distance(location.best, spot.coord))} away
+									</span>
+								</span>
+								<Footprints size={18} />
+							</button>
+						</li>
+					{:else}
+						<li class="empty">No public bike parking found within walking distance.</li>
+					{/each}
+				{/if}
+			</ul>
+		{/if}
+
+		{#if query.trim().length >= 2 && !rental}
 			<h3>Places</h3>
 			<ul class="list">
 				{#each results as p (p.name)}
-					<RecentItem title={p.name} onclick={() => planTo(p)} />
+					<RecentItem title={p.name} onclick={() => choosePlace(p)} />
 				{:else}
-					<li class="empty">Searching…</li>
+					<li class="empty">
+						{searching ? 'Searching…' : `No places found for “${query.trim()}”`}
+					</li>
 				{/each}
 			</ul>
 		{/if}
 
-		{#if showPopular}
+		{#if rental}
+			<!-- the rental list above replaces Recent / Popular spots -->
+		{:else if showPopular}
 			<h3>Popular spots</h3>
 			<ul class="list">
 				{#if popular === null}
@@ -1138,7 +1501,7 @@
 							detail="{formatDistance(p.away)} away{p.riders
 								? ` · ${p.riders} riders went here`
 								: ''}"
-							onclick={() => planTo({ name: p.name, coord: p.coord })}
+							onclick={() => choosePlace({ name: p.name, coord: p.coord })}
 						/>
 					{/each}
 				{/if}
@@ -1154,7 +1517,7 @@
 							title={p.name}
 							minutes={p.duration_s != null ? Math.round(p.duration_s / 60) : undefined}
 							km={p.distance_m != null ? Math.round(p.distance_m / 100) / 10 : undefined}
-							onclick={() => planTo({ name: p.name, coord: p.coord })}
+							onclick={() => choosePlace({ name: p.name, coord: p.coord })}
 						/>
 					{:else}
 						<li class="empty">
@@ -1526,6 +1889,152 @@
 	}
 
 	/* ── Planned route view ─────────────────────────────────────────── */
+	/* ── Where the ride starts ──────────────────────────────────────── */
+	/* idle screen: a row under the search box; tap it to pick another start */
+	.from-row {
+		width: 100%;
+		min-height: 44px;
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		margin-top: var(--sp-2);
+		padding: var(--sp-1) var(--sp-3);
+		border: 1.5px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface-2);
+		color: var(--text);
+		font-size: var(--fs-sm);
+		text-align: left;
+	}
+	button.from-row {
+		cursor: pointer;
+	}
+	.from-row :global(svg) {
+		flex: none;
+		color: var(--accent);
+	}
+	.from-text {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.from-change {
+		flex: none;
+		color: var(--accent);
+		font-weight: 700;
+	}
+	/* choosing a start: the row turns into the instruction, with a way out */
+	.from-row.picking {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+	}
+	.from-row.picking button {
+		flex: none;
+		min-height: 36px;
+		display: inline-flex;
+		align-items: center;
+		padding: 0 var(--sp-2);
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font-size: var(--fs-xs);
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.from-row.picking button :global(svg) {
+		color: inherit;
+	}
+	/* planned route: "From … Change" under the destination */
+	.from-line {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		margin: var(--sp-1) 0 0;
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+	}
+	.from-line :global(svg) {
+		flex: none;
+		color: var(--accent);
+	}
+	.from-line span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.from-line strong {
+		color: var(--text);
+	}
+	.from-line button {
+		flex: none;
+		min-height: 32px;
+		padding: 0 var(--sp-2);
+		border: none;
+		background: none;
+		color: var(--accent);
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		cursor: pointer;
+	}
+	/* two ways to start, when the route begins somewhere else */
+	.start.two {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-2);
+	}
+	/* riding to a route's start: a line under the next turn saying so */
+	.pending-note {
+		margin: var(--sp-3) 0 0;
+		padding: var(--sp-2) var(--sp-3);
+		border-radius: var(--radius-sm);
+		background: var(--accent-soft);
+		font-size: var(--fs-sm);
+	}
+	.from-note {
+		margin: var(--sp-1) 0 0;
+		padding: var(--sp-2) var(--sp-3);
+		border-radius: var(--radius-sm);
+		background: var(--accent-soft);
+		font-size: var(--fs-sm);
+	}
+	/* ── Rent a shared bike ─────────────────────────────────────────── */
+	.rental-note {
+		margin: 0 0 var(--sp-2);
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+	}
+	.unlock {
+		margin: var(--sp-3) 0 0;
+		padding: var(--sp-3);
+		border: 1.5px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface-2);
+		font-size: var(--fs-sm);
+	}
+	.unlock p {
+		margin: 0 0 var(--sp-2);
+	}
+	.unlock .apps {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--sp-2);
+	}
+	.unlock a {
+		min-height: 36px;
+		display: inline-flex;
+		align-items: center;
+		padding: 0 var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font-weight: 700;
+		text-decoration: none;
+	}
 	.plan-head {
 		display: flex;
 		align-items: flex-start;

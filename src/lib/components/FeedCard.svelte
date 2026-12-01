@@ -23,7 +23,7 @@
 		<p class="route">{route.name}</p>
 		<p class="meta">{formatDistance(route.distance_m)} · {formatDuration(route.duration_s)}</p>
 		{#if route.description}<p class="description">{route.description}</p>{/if}
-		<RouteThumb path={thumbPath(route.coordinates)} />
+		<RouteThumb path={thumbPath(route.coordinates)} id={route.id} coords={route.coordinates} />
 	</a>
 
 	<footer class="actions">

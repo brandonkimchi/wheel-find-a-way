@@ -40,9 +40,16 @@ async function post<T>(body: object): Promise<T> {
 	return res.json();
 }
 
-/** Ask our own server for a route. The server decides which provider to use. */
-export async function fetchRoute(from: Place, to: Place): Promise<Route> {
-	const route = await post<Route>({ from, to });
+/**
+ * Ask our own server for a route. The server decides which provider to use.
+ * `mode: 'walk'` gets a route on foot, for walking to a shared bike.
+ */
+export async function fetchRoute(
+	from: Place,
+	to: Place,
+	mode: 'cycle' | 'walk' = 'cycle'
+): Promise<Route> {
+	const route = await post<Route>({ from, to, mode });
 	if (!isReal(route)) throw new NoRealRouteError();
 	return route;
 }

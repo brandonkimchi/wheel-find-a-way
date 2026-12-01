@@ -26,7 +26,7 @@
 	import { Compass, Navigation, TriangleAlert } from '@lucide/svelte';
 	import HazardCard from './HazardCard.svelte';
 	import ReportSheet from './ReportSheet.svelte';
-	import { buildBasemapLayers } from './mapStyles.ts';
+	import { basemapStyle, PMTILES_URL } from './basemap.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
@@ -36,10 +36,12 @@
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
 	import { createHazardMarker, type HazardMarker } from './hazardMarker.ts';
+	import { createEndMarker, createRouteMarker, type RouteMarker } from './routeMarker.ts';
 	import { createNavMarkerElement } from './userMarker.ts';
 	import { distanceToLine, nearestIndex } from '#lib/geo.ts';
 	import './bikeMarker.css';
 	import './hazardMarker.css';
+	import './routeMarker.css';
 
 	// Provide Vite's bundled worker URL to MapLibre
 	setWorkerUrl(maplibreglWorker);
@@ -117,9 +119,6 @@
 	const NAV_PITCH = 55;
 	const NAV_ZOOM = 17.5;
 
-	const PMTILES_URL =
-		import.meta.env.VITE_PMTILES_URL ?? 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles';
-
 	// Ask for GPS on mount so the browser permission prompt appears immediately.
 	// If the user denies, location.error will be set and the marker stays hidden.
 	location.startGps();
@@ -147,18 +146,7 @@
 				[104.1, 1.5]
 			],
 			attributionControl: { compact: false },
-			style: {
-				version: 8,
-				glyphs: 'https://fonts.openmaptiles.org/{fontstack}/{range}.pbf',
-				sources: {
-					basemap: {
-						type: 'vector',
-						url: `pmtiles://${PMTILES_URL}`,
-						attribution: '© OpenStreetMap contributors'
-					}
-				},
-				layers: buildBasemapLayers()
-			}
+			style: basemapStyle()
 		});
 
 		// Add MapLibre's default navigation controls (hidden — we have our own)
@@ -429,6 +417,62 @@
 		}
 	});
 
+	// ── Follow Route: a pin where each listed route starts ────────────────
+	let routeMarkers: RouteMarker[] = [];
+	$effect(() => {
+		if (!mapReady || !map) return;
+		for (const m of routeMarkers) m.remove();
+		routeMarkers = [];
+		for (const r of mapView.browse) {
+			// the picked route gets the green Start marker below instead of its pin
+			if (mapView.showEnds && r.id === mapView.browseSelected) continue;
+			const m = createRouteMarker({
+				name: r.name,
+				at: r.start,
+				selected: r.id === mapView.browseSelected,
+				onSelect: () => (mapView.browseSelected = r.id)
+			});
+			m.marker.addTo(map);
+			routeMarkers.push(m);
+		}
+	});
+
+	// "Start" and "End" markers on the route shown, on the screens that ask for them.
+	let endMarkers: RouteMarker[] = [];
+	$effect(() => {
+		if (!mapReady || !map) return;
+		for (const m of endMarkers) m.remove();
+		endMarkers = [];
+		const line = mapView.showEnds ? (route?.coordinates ?? []) : [];
+		if (line.length < 2) return;
+		// End first, so Start sits on top where the two meet (a loop)
+		for (const m of [
+			createEndMarker('end', line[line.length - 1]),
+			createEndMarker('start', line[0])
+		]) {
+			m.marker.addTo(map);
+			endMarkers.push(m);
+		}
+	});
+
+	// Zoom out to show every listed route's start, when the list asks for it.
+	let lastBrowseFit = 0;
+	$effect(() => {
+		const token = mapView.browseFitToken;
+		const list = mapView.browse;
+		if (!mapReady || !map || token === lastBrowseFit || list.length === 0) return;
+		lastBrowseFit = token;
+		const bounds = list.reduce(
+			(b, r) => b.extend(r.start),
+			new LngLatBounds(list[0].start, list[0].start)
+		);
+		map.fitBounds(bounds, {
+			padding: { top: 60, bottom: 260, left: 40, right: 40 },
+			maxZoom: 15,
+			duration: 700
+		});
+	});
+
 	// ── Routes on offer: grey lines + numbered pins ──────────────────────
 	let altMarkers: Marker[] = [];
 	$effect(() => {
@@ -599,6 +643,10 @@
 		altMarkers = [];
 		for (const m of hazardMarkers) m.remove();
 		hazardMarkers = [];
+		for (const m of routeMarkers) m.remove();
+		routeMarkers = [];
+		for (const m of endMarkers) m.remove();
+		endMarkers = [];
 		if (coneRaf != null) cancelAnimationFrame(coneRaf);
 		map?.remove();
 		map = null;

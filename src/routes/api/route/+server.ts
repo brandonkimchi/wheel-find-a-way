@@ -35,6 +35,8 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 		alternatives?: boolean;
 		/** spots to steer clear of, e.g. a reported closure (bypass while riding) */
 		avoid?: LngLat[];
+		/** 'walk' for a route on foot (to a shared bike you're about to rent); default cycling */
+		mode?: TravelMode;
 	} | null;
 	if (!body?.from?.coord || !body?.to?.coord) error(400, 'Expected { from, to } with coords');
 	const { from, to } = body;
@@ -42,9 +44,17 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 		(p): p is LngLat => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)
 	);
 
+	// On foot: one route, timed at walking pace. (No alternatives or detours: it's a
+	// short walk to a bike, not a ride.)
+	if (body.mode === 'walk')
+		return json(atPace(await bestRoute(from, to, fetch, 'walk'), WALKING_KMH));
+
 	if (body.alternatives) return json((await routeOptions(from, to, fetch, avoid)).map(atOnePace));
 	return json(atOnePace(await bestRoute(from, to, fetch)));
 };
+
+/** How the trip is made. Cycling everywhere, except the walk to a shared bike. */
+type TravelMode = 'cycle' | 'walk';
 
 /** How close (metres) a route may pass an avoided spot before it counts as going through it. */
 const AVOID_M = 30;
@@ -61,17 +71,28 @@ function avoids(route: Route, avoid: LngLat[]): boolean {
  */
 const RIDING_KMH = 15;
 
-/** Replace the provider's time estimate with distance at RIDING_KMH. */
-function atOnePace(route: Route): Route {
-	return { ...route, duration: route.distance / ((RIDING_KMH * 1000) / 3600) };
+/** Walking speed for the time estimate of a route on foot, in km/h. */
+const WALKING_KMH = 4.5;
+
+/** Replace the provider's time estimate with distance at a set speed. */
+function atPace(route: Route, kmh: number): Route {
+	return { ...route, duration: route.distance / ((kmh * 1000) / 3600) };
 }
 
+/** Replace the provider's time estimate with distance at RIDING_KMH. */
+const atOnePace = (route: Route) => atPace(route, RIDING_KMH);
+
 /** OneMap's route, or null if OneMap isn't configured or fails. */
-async function tryOneMap(from: Place, to: Place, fetch: typeof globalThis.fetch) {
+async function tryOneMap(
+	from: Place,
+	to: Place,
+	fetch: typeof globalThis.fetch,
+	mode: TravelMode = 'cycle'
+) {
 	const oneMapCreds = { email: ONEMAP_EMAIL, password: ONEMAP_PASSWORD, token: ONEMAP_TOKEN };
 	if (!hasOneMapCredentials(oneMapCreds)) return null;
 	try {
-		return await oneMap(from, to, await getOneMapToken(oneMapCreds, fetch), fetch);
+		return await oneMap(from, to, await getOneMapToken(oneMapCreds, fetch), fetch, mode);
 	} catch (e) {
 		console.error('OneMap routing failed:', e);
 		return null;
@@ -153,13 +174,18 @@ function dedupe(routes: Route[]): Route[] {
 const overlap = (a: Route, b: Route) => lineOverlap(a.coordinates, b.coordinates);
 
 /** One route from the first provider that works: OneMap → OpenRouteService → mock. */
-async function bestRoute(from: Place, to: Place, fetch: typeof globalThis.fetch): Promise<Route> {
-	const main = await tryOneMap(from, to, fetch);
+async function bestRoute(
+	from: Place,
+	to: Place,
+	fetch: typeof globalThis.fetch,
+	mode: TravelMode = 'cycle'
+): Promise<Route> {
+	const main = await tryOneMap(from, to, fetch, mode);
 	if (main) return main;
 
 	if (ORS_API_KEY) {
 		try {
-			return (await openRouteService(from, to, ORS_API_KEY, fetch, false))[0];
+			return (await openRouteService(from, to, ORS_API_KEY, fetch, false, [], undefined, mode))[0];
 		} catch (e) {
 			console.error('OpenRouteService failed, falling back to mock:', e);
 		}
@@ -218,14 +244,15 @@ async function oneMap(
 	from: Place,
 	to: Place,
 	key: string,
-	fetch: typeof globalThis.fetch
+	fetch: typeof globalThis.fetch,
+	mode: TravelMode = 'cycle'
 ): Promise<Route> {
 	// OneMap wants lat,lng (opposite of our [lng, lat] LngLat order).
 	const start = `${from.coord[1]},${from.coord[0]}`;
 	const end = `${to.coord[1]},${to.coord[0]}`;
 	const url =
 		`https://www.onemap.gov.sg/api/public/routingsvc/route` +
-		`?start=${start}&end=${end}&routeType=cycle`;
+		`?start=${start}&end=${end}&routeType=${mode}`;
 
 	const res = await fetch(url, { headers: { Authorization: key } });
 	if (!res.ok) throw new Error(`OneMap ${res.status}: ${await res.text()}`);
@@ -328,31 +355,30 @@ async function openRouteService(
 	fetch: typeof globalThis.fetch,
 	alternatives: boolean,
 	avoid: LngLat[] = [],
-	fenceM = AVOID_M * 2
+	fenceM = AVOID_M * 2,
+	mode: TravelMode = 'cycle'
 ): Promise<Route[]> {
 	// Squares to route around. Never fence in the start or the destination: ORS
 	// then finds no route at all (a rider reporting a closure right where they stand).
 	const fences = avoid
 		.filter((p) => distance(p, from.coord) > fenceM + 10 && distance(p, to.coord) > fenceM + 10)
 		.map((p) => [squareAround(p, fenceM)]);
-	const res = await fetch(
-		'https://api.openrouteservice.org/v2/directions/cycling-regular/geojson',
-		{
-			method: 'POST',
-			headers: { Authorization: key, 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				coordinates: [from.coord, to.coord],
-				instructions: true,
-				extra_info: ['waytype'],
-				...(alternatives && {
-					alternative_routes: { target_count: 3, share_factor: 0.6, weight_factor: 1.6 }
-				}),
-				...(fences.length && {
-					options: { avoid_polygons: { type: 'MultiPolygon', coordinates: fences } }
-				})
+	const profile = mode === 'walk' ? 'foot-walking' : 'cycling-regular';
+	const res = await fetch(`https://api.openrouteservice.org/v2/directions/${profile}/geojson`, {
+		method: 'POST',
+		headers: { Authorization: key, 'Content-Type': 'application/json' },
+		body: JSON.stringify({
+			coordinates: [from.coord, to.coord],
+			instructions: true,
+			extra_info: ['waytype'],
+			...(alternatives && {
+				alternative_routes: { target_count: 3, share_factor: 0.6, weight_factor: 1.6 }
+			}),
+			...(fences.length && {
+				options: { avoid_polygons: { type: 'MultiPolygon', coordinates: fences } }
 			})
-		}
-	);
+		})
+	});
 	if (!res.ok) throw new Error(`ORS ${res.status}: ${await res.text()}`);
 
 	const data = (await res.json()) as { features: OrsFeature[] };
