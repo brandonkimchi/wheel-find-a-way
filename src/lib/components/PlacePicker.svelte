@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
-	 * Full-screen "Choose start location", the way Google Maps and Waze do it:
-	 * a search box ready to type in, then Your location, then recent places, and
-	 * search results with their address and distance as you type.
+	 * "Choose start location", shown in the bottom panel (the map stays where it is):
+	 * a search box, then Your location, then recent places, and search results with
+	 * their address and distance as you type. The keyboard only opens when you tap the
+	 * box: opening it straight away made iPhones shift and zoom the whole page.
 	 * Addresses, block numbers, streets and places all work; postal codes need OneMap
 	 * (see /api/search).
 	 */
@@ -40,11 +41,6 @@
 			: recents.slice(0, 6)
 	);
 
-	// ready to type straight away, like the apps
-	$effect(() => {
-		input?.focus();
-	});
-
 	// search as you type, after a short pause; only the latest answer counts
 	$effect(() => {
 		const text = q;
@@ -81,7 +77,7 @@
 	}
 </script>
 
-<div class="picker" role="dialog" aria-modal="true" aria-label={title}>
+<section class="picker" aria-label={title}>
 	<div class="bar">
 		<button type="button" class="icon" aria-label="Back" onclick={oncancel}>
 			<ArrowLeft size={24} />
@@ -177,25 +173,20 @@
 			<p class="note">Type an address, block number, building or postal code.</p>
 		{/if}
 	</div>
-</div>
+</section>
 
 <style>
-	/* covers the map and the panel, under the header and above the tab bar */
+	/* inside the bottom panel: the list scrolls with the panel */
 	.picker {
-		position: absolute;
-		inset: 0;
-		z-index: 40;
 		display: flex;
 		flex-direction: column;
-		background: var(--surface);
 	}
 	.bar {
 		flex: none;
 		display: flex;
 		align-items: center;
 		gap: var(--sp-1);
-		padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-1);
-		border-bottom: 1px solid var(--border);
+		margin: 0 0 var(--sp-1) calc(-1 * var(--sp-2)); /* the back arrow lines up with the panel edge */
 	}
 	.icon {
 		flex: none;
@@ -247,10 +238,9 @@
 		color: var(--text-muted);
 		cursor: pointer;
 	}
+	/* the rows run edge to edge, past the panel's side padding */
 	.body {
-		flex: 1;
-		min-height: 0;
-		overflow-y: auto;
+		margin: 0 calc(-1 * var(--sp-4));
 		padding-bottom: var(--sp-4);
 	}
 	h3 {
