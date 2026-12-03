@@ -295,6 +295,14 @@
 	}
 	const blockingCount = (r: Route | null) => (r ? blockingOn([r]).length : 0);
 
+	/** What a route steers clear of that the other options pass: "1 closure". */
+	const avoidedText = (r: Route) => {
+		const passed = new Set(blockingOn([r]).map((h) => h.id));
+		return describeHazards(
+			blockingOn(mapView.alternatives).filter((h) => !passed.has(h.id))
+		);
+	};
+
 	/**
 	 * Plan to `dest`. If the routes on offer pass reported obstructions, also ask
 	 * for routes that steer around them, so the rider can choose to avoid them.
@@ -338,7 +346,10 @@
 						if (d.detour && fresh) offered.push(d);
 					}
 					if (!offered.some((r) => blockingCount(r) === 0)) {
-						toast.show('No route avoids the reported hazards — they are marked in red', 3500);
+						toast.show(
+							`Every route passes ${describeHazards(blocking)} — marked in red`,
+							3500
+						);
 					}
 				} catch (e) {
 					console.error('Detour planning failed:', e);
@@ -957,7 +968,7 @@
 		</p>
 		<div class="ask-buttons">
 			<button type="button" class="primary" disabled={bypassing} onclick={bypass}>
-				{bypassing ? 'Finding a way around…' : 'Reroute'}
+				{bypassing ? `Finding a way around the ${kindNoun(obstruction.kind)}…` : 'Reroute'}
 			</button>
 			<button type="button" disabled={bypassing} onclick={ignoreObstruction}>Keep going</button>
 		</div>
@@ -1242,7 +1253,7 @@
 							{/if}
 						{:else if mapView.alternatives.some((o) => blockingCount(o) > 0)}
 							<span class="choice-hazards avoids">
-								<OctagonAlert size={13} /> Avoids reported hazards
+								<OctagonAlert size={13} /> Avoids {avoidedText(r) || 'reported hazards'}
 							</span>
 						{/if}
 					</button>

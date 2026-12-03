@@ -81,7 +81,7 @@
 				No shared routes from people you follow yet.
 				<a href={resolve('/profile/friends')}>Find people to follow</a>
 			{:else}
-				No shared routes yet. Record a ride or plan a route, then tap “Share to community”.
+				No shared routes yet. Record a ride or plan a route, then choose “Community” under “Who can see this route”.
 			{/if}
 		</p>
 	{:else if routes}

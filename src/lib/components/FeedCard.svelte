@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { Bookmark, MessageSquare, Share, Star } from '@lucide/svelte';
+	import { Bookmark, MessageSquare, Share, Star, Users } from '@lucide/svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import { thumbPath, type SavedRoute } from '#lib/services/routes.ts';
 	import { shareRoute } from '#lib/services/share.ts';
@@ -17,6 +17,10 @@
 	<a class="author" href={resolve('/people/[id]', { id: route.user_id })}>
 		<Avatar url={route.author?.avatar_url} size={36} stroke={1.6} />
 		<span class="name">{route.author?.username ?? 'Unknown'}</span>
+		{#if route.visibility === 'followers'}
+			<!-- only people who follow the author see this one -->
+			<span class="audience" title="Shared with followers only"><Users size={13} /> Followers</span>
+		{/if}
 	</a>
 
 	<a class="body" {href}>
@@ -68,6 +72,18 @@
 		width: fit-content;
 		color: inherit;
 		text-decoration: none;
+	}
+	.audience {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		margin-left: var(--sp-1);
+		padding: 2px var(--sp-2);
+		border-radius: 999px;
+		background: var(--accent-soft);
+		color: var(--accent);
+		font-size: var(--fs-xs);
+		font-weight: 700;
 	}
 	/* the owner's notes, cut to two lines in the feed */
 	.description {

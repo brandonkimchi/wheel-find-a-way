@@ -8,6 +8,16 @@ import type { LngLat, Place, Route, RouteStep } from '#lib/types.ts';
 
 export type RouteKind = 'recorded' | 'planned';
 
+/** Who can see a route (supabase/15_share_audience.sql). */
+export type Visibility = 'private' | 'followers' | 'public';
+
+/** The three choices, in the order they're offered. */
+export const VISIBILITY: { value: Visibility; label: string; hint: string }[] = [
+	{ value: 'private', label: 'Only me', hint: 'Only you can see this route.' },
+	{ value: 'followers', label: 'Followers', hint: 'People who follow you can see and ride it.' },
+	{ value: 'public', label: 'Community', hint: 'Everyone can find it in the community feed.' }
+];
+
 export interface SavedRoute {
 	id: string;
 	user_id: string;
@@ -20,6 +30,8 @@ export interface SavedRoute {
 	steps: RouteStep[];
 	distance_m: number;
 	duration_s: number;
+	visibility: Visibility;
+	/** read-only: visibility === 'public' */
 	is_public: boolean;
 	created_at: string;
 	/** first point of the line (generated columns, supabase/06_route_start.sql) */
@@ -51,11 +63,17 @@ function me() {
 	return auth.user.id;
 }
 
-/** Routes people shared to the community, newest first; only from `authors` if given. */
+/**
+ * The feed, newest first. Without `authors`: routes shared with the whole community.
+ * With `authors` (the people you follow): their community routes and the ones they
+ * shared with followers only (the database only returns those if you follow them).
+ */
 export async function listFeed(authors?: string[]): Promise<SavedRoute[]> {
 	if (authors && authors.length === 0) return [];
-	let query = db().from('routes').select(COLUMNS).eq('is_public', true);
-	if (authors) query = query.in('user_id', authors);
+	let query = db().from('routes').select(COLUMNS);
+	query = authors
+		? query.in('user_id', authors).neq('visibility', 'private')
+		: query.eq('visibility', 'public');
 	const { data, error } = await query.order('created_at', { ascending: false }).limit(50);
 	if (error) throw error;
 	return data as SavedRoute[];
@@ -73,13 +91,16 @@ export async function listMine(kind: RouteKind): Promise<SavedRoute[]> {
 	return data as SavedRoute[];
 }
 
-/** Routes someone shared to the community, newest first. */
+/**
+ * Routes someone shared, newest first: with the community, plus their
+ * followers-only ones if you follow them (the database leaves those out otherwise).
+ */
 export async function listSharedBy(userId: string): Promise<SavedRoute[]> {
 	const { data, error } = await db()
 		.from('routes')
 		.select(COLUMNS)
 		.eq('user_id', userId)
-		.eq('is_public', true)
+		.neq('visibility', 'private')
 		.order('created_at', { ascending: false });
 	if (error) throw error;
 	return data as SavedRoute[];
@@ -137,8 +158,9 @@ export async function updateRouteDetails(id: string, name: string, description: 
 	if (error) throw error;
 }
 
-export async function setPublic(id: string, isPublic: boolean) {
-	const { error } = await db().from('routes').update({ is_public: isPublic }).eq('id', id);
+/** Change who can see your route. */
+export async function setVisibility(id: string, visibility: Visibility) {
+	const { error } = await db().from('routes').update({ visibility }).eq('id', id);
 	if (error) throw error;
 }
 
