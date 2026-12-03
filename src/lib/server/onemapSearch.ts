@@ -45,7 +45,14 @@ export async function oneMapSearch(
 		const name = titleCase(r.BUILDING && r.BUILDING !== 'NIL' ? r.BUILDING : r.SEARCHVAL);
 		if (seen.has(name)) continue;
 		seen.add(name);
-		places.push({ name, coord: [Number(r.LONGITUDE), Number(r.LATITUDE)] });
+		// "8 SOMAPAH ROAD SINGAPORE 487372" → "8 Somapah Road, Singapore 487372"
+		const street = [r.BLK_NO, r.ROAD_NAME].filter((s) => s && s !== 'NIL').join(' ');
+		const postal = r.POSTAL && r.POSTAL !== 'NIL' ? `Singapore ${r.POSTAL}` : 'Singapore';
+		places.push({
+			name,
+			address: [street && titleCase(street), postal].filter(Boolean).join(', '),
+			coord: [Number(r.LONGITUDE), Number(r.LATITUDE)]
+		});
 		if (places.length >= limit) break;
 	}
 	return places;
@@ -53,10 +60,14 @@ export async function oneMapSearch(
 
 /** OneMap returns SHOUTING NAMES; make them readable. */
 function titleCase(s: string): string {
-	return s
-		.toLowerCase()
-		.replace(/\b([a-z])/g, (c) => c.toUpperCase())
-		.replace(/\bMrt\b/g, 'MRT')
-		.replace(/\bLrt\b/g, 'LRT')
-		.replace(/\bHdb\b/g, 'HDB');
+	return (
+		s
+			.toLowerCase()
+			.replace(/\b([a-z])/g, (c) => c.toUpperCase())
+			// "University Of Technology And Design" → "University of Technology and Design"
+			.replace(/(?<=\S )(Of|And|The|At|In|On|For)\b/g, (w) => w.toLowerCase())
+			.replace(/\bMrt\b/g, 'MRT')
+			.replace(/\bLrt\b/g, 'LRT')
+			.replace(/\bHdb\b/g, 'HDB')
+	);
 }

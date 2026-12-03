@@ -455,7 +455,8 @@
 
 	$effect(() => {
 		if (!userMarker) return;
-		const target = heading || location.heading;
+		// the record screen passes its own heading; everywhere else: where you're facing
+		const target = heading || location.facing;
 		// advance the unwrapped target by the shortest signed delta
 		const delta = ((((target - coneTarget) % 360) + 540) % 360) - 180;
 		coneTarget += delta;
@@ -731,6 +732,8 @@
 	});
 
 	function recenter() {
+		// a tap: the moment iPhones allow asking for the compass (the arrow turns with you)
+		location.startCompass();
 		// navigating: hand the camera back to the ride (it re-frames on the next fix)
 		if (mapView.navigating) {
 			followPaused = false;

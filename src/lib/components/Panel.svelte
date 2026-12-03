@@ -22,7 +22,8 @@
 	let {
 		children,
 		handle = true,
-		collapsedHeight = 0.12
+		collapsedHeight = 0.12,
+		reserveTop = 0
 	}: {
 		children: Snippet;
 		handle?: boolean;
@@ -31,13 +32,22 @@
 		 * it a little taller while riding, so the slim arrival/End bar fits in it.
 		 */
 		collapsedHeight?: number;
+		/**
+		 * Pixels at the top of the map the panel must never cover, even swiped all the
+		 * way up. Navigate keeps the turn banner clear this way while riding.
+		 */
+		reserveTop?: number;
 	} = $props();
+
+	/** the map area's height, kept current, for turning `reserveTop` into a fraction */
+	let areaHeight = $state(0);
 
 	// Snap heights as a fraction of the panel's container (the map area).
 	const SNAP: Record<SnapState, number> = $derived({
 		collapsed: collapsedHeight,
 		default: 0.55,
-		full: 0.94
+		full:
+			reserveTop && areaHeight ? Math.max(0.55, Math.min(0.94, 1 - reserveTop / areaHeight)) : 0.94
 	});
 	const ORDER: SnapState[] = ['collapsed', 'default', 'full'];
 
@@ -53,6 +63,17 @@
 		snap = r.snap;
 	});
 	let section = $state<HTMLElement | null>(null);
+
+	// keep areaHeight current (rotating the phone, the browser bars sliding)
+	$effect(() => {
+		const area = section?.parentElement;
+		if (!area) return;
+		const update = () => (areaHeight = area.clientHeight);
+		update();
+		const ro = new ResizeObserver(update);
+		ro.observe(area);
+		return () => ro.disconnect();
+	});
 	let body = $state<HTMLElement | null>(null);
 
 	// Each swipeable panel starts at its default height; reset the shared state
