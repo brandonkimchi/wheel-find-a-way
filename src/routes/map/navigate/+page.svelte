@@ -1143,23 +1143,22 @@
 	</div>
 {/snippet}
 
-{#if pickingStart}
-	<PlacePicker
-		title="Choose start location"
-		placeholder="Search address, block, postal code"
-		near={location.position ?? location.lastKnown}
-		recents={pickerRecents}
-		onpick={setStart}
-		oncancel={cancelPickingStart}
-	/>
-{/if}
-
 <!-- riding: collapsed is the slim bar, a little taller than usual so it fits -->
 <Panel
 	collapsedHeight={mapView.navigating && !arrived ? 0.17 : 0.12}
 	reserveTop={mapView.navigating && !arrived && bannerHeight ? bannerHeight + 16 : 0}
 >
-	{#if mapView.navigating && mapView.route}
+	{#if pickingStart}
+		<!-- ── Choosing where to start: in the panel, the map stays put ── -->
+		<PlacePicker
+			title="Choose start location"
+			placeholder="Search address, block, postal code"
+			near={location.position ?? location.lastKnown}
+			recents={pickerRecents}
+			onpick={setStart}
+			oncancel={cancelPickingStart}
+		/>
+	{:else if mapView.navigating && mapView.route}
 		<!-- ── Navigating: turn-by-turn directions ─────────────────────── -->
 		{#if arrived}
 			<div class="arrived" role="status">
