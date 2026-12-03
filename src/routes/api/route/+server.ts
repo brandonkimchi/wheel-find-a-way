@@ -335,6 +335,12 @@ interface OrsFeature {
 	};
 }
 
+/**
+ * OpenRouteService directions. api.openrouteservice.org was retired on 2026-11-24
+ * (it now answers 410 Gone); HeiGIT moved the same API, with the same keys, here.
+ */
+const ORS_DIRECTIONS = 'https://api.heigit.org/openrouteservice/v2/directions';
+
 /** A small square (about 2 × `metres`) around a point, as a GeoJSON polygon ring. */
 function squareAround([lng, lat]: LngLat, metres: number): LngLat[] {
 	const dLat = metres / 111_320;
@@ -364,7 +370,7 @@ async function openRouteService(
 		.filter((p) => distance(p, from.coord) > fenceM + 10 && distance(p, to.coord) > fenceM + 10)
 		.map((p) => [squareAround(p, fenceM)]);
 	const profile = mode === 'walk' ? 'foot-walking' : 'cycling-regular';
-	const res = await fetch(`https://api.openrouteservice.org/v2/directions/${profile}/geojson`, {
+	const res = await fetch(`${ORS_DIRECTIONS}/${profile}/geojson`, {
 		method: 'POST',
 		headers: { Authorization: key, 'Content-Type': 'application/json' },
 		body: JSON.stringify({
