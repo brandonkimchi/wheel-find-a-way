@@ -1,14 +1,21 @@
 <script lang="ts">
 	// What you see when you tap a hazard pin: the reporter's photo, the type,
 	// their description, and how fresh the report is.
-	import { X } from '@lucide/svelte';
+	import { Pencil, X } from '@lucide/svelte';
 	import HazardBadge from '#lib/components/HazardBadge.svelte';
+	import HazardDescriptionEdit from '#lib/components/HazardDescriptionEdit.svelte';
 	import HazardPhoto from '#lib/components/HazardPhoto.svelte';
+	import { CLEARABLE_KINDS } from '#lib/hazardPasses.ts';
 	import { kindInfo, type Hazard } from '#lib/services/hazards.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
 
 	let { hazard, onclose }: { hazard: Hazard; onclose: () => void } = $props();
 
 	const info = $derived(kindInfo(hazard.kind));
+	const mine = $derived(hazard.user_id === auth.user?.id);
+	let editing = $state(false);
+	/** the description as saved here, so an edit shows straight away */
+	let said = $derived(hazard.description);
 
 	function ago(iso: string) {
 		const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
@@ -32,12 +39,37 @@
 	{#if hazard.photo_url}
 		<HazardPhoto url={hazard.photo_url} label={info.label} height={200} />
 	{/if}
-	{#if hazard.description}<p class="desc">{hazard.description}</p>{/if}
+	{#if editing}
+		<HazardDescriptionEdit
+			hazard={{ ...hazard, description: said }}
+			onsaved={(d) => {
+				said = d;
+				editing = false;
+			}}
+			oncancel={() => (editing = false)}
+		/>
+	{:else}
+		{#if said}<p class="desc">{said}</p>{/if}
+		{#if mine}
+			<button type="button" class="edit-btn" onclick={() => (editing = true)}>
+				<Pencil size={15} />
+				{said ? 'Edit description' : 'Add a description'}
+			</button>
+		{/if}
+	{/if}
 	<p class="meta">
 		Reported {ago(hazard.created_at)}
 		{#if hazard.yes_votes}· confirmed by {hazard.yes_votes}
 			{hazard.yes_votes === 1 ? 'rider' : 'riders'}{/if}
 	</p>
+	{#if CLEARABLE_KINDS.has(hazard.kind) && hazard.passed_since}
+		<!-- the pass-through signal: one more and it's taken off the map -->
+		<p class="meta">
+			{hazard.passed_since}
+			{hazard.passed_since === 1 ? 'rider has' : 'riders have'} ridden straight through since — it may
+			be cleared
+		</p>
+	{/if}
 </div>
 
 <style>
@@ -86,6 +118,20 @@
 	.desc {
 		margin: 0;
 		overflow-wrap: anywhere;
+	}
+	.edit-btn {
+		align-self: flex-start;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: var(--sp-1) 0;
+		border: none;
+		background: none;
+		color: var(--accent);
+		font: inherit;
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		cursor: pointer;
 	}
 	.meta {
 		margin: 0;

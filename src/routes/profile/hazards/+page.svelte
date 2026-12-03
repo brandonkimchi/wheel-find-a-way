@@ -2,8 +2,9 @@
 	// Reported hazards — your reports, whether they're still on the map, and what others said.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { ChevronLeft, Trash2 } from '@lucide/svelte';
+	import { ChevronLeft, Pencil, Trash2 } from '@lucide/svelte';
 	import { deleteHazard, kindInfo, myHazards, type Hazard } from '#lib/services/hazards.ts';
+	import HazardDescriptionEdit from '#lib/components/HazardDescriptionEdit.svelte';
 	import HazardPhoto from '#lib/components/HazardPhoto.svelte';
 	import LoadError from '#lib/components/LoadError.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
@@ -11,6 +12,8 @@
 	import { supabase } from '#lib/supabase.ts';
 
 	let list = $state<Hazard[] | null>(null);
+	/** the report whose description is being edited */
+	let editingId = $state<string | null>(null);
 	let failed = $state(false);
 	/** bumped by "Try again" to load again */
 	let attempt = $state(0);
@@ -78,15 +81,37 @@
 						{/if}
 						<div class="text">
 							<span class="name">{k.label}</span>
-							{#if h.description}<span class="desc">{h.description}</span>{/if}
+							{#if editingId === h.id}
+								<HazardDescriptionEdit
+									hazard={h}
+									onsaved={(d) => {
+										h.description = d;
+										editingId = null;
+									}}
+									oncancel={() => (editingId = null)}
+								/>
+							{:else if h.description}
+								<span class="desc">{h.description}</span>
+							{/if}
 							<span class="meta">
 								{when(h.created_at)} ·
 								<span class:live={h.active}>{h.active ? 'On the map' : 'Cleared'}</span>
 								{#if h.yes_votes || h.no_votes}
 									· {h.yes_votes} still there, {h.no_votes} gone
 								{/if}
+								{#if h.passed_since}
+									· {h.passed_since} rode through
+								{/if}
 							</span>
 						</div>
+						<button
+							type="button"
+							class="icon"
+							aria-label={h.description ? 'Edit description' : 'Add a description'}
+							onclick={() => (editingId = editingId === h.id ? null : h.id)}
+						>
+							<Pencil size={20} />
+						</button>
 						<button type="button" class="icon" aria-label="Delete report" onclick={() => remove(h)}>
 							<Trash2 size={20} />
 						</button>

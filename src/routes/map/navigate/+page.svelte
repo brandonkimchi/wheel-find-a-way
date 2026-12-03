@@ -62,6 +62,7 @@
 	} from '#lib/geo.ts';
 	import {
 		answerHazard,
+		recordOutcome,
 		deleteHazard,
 		hazardsOnRoute,
 		describeHazards,
@@ -75,6 +76,7 @@
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { maneuverIcon } from '#lib/map/maneuverIcon.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
+	import { PassWatcher } from '#lib/hazardPasses.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { ride, saveRecording } from '#lib/stores/ride.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
@@ -306,9 +308,7 @@
 	/** What a route steers clear of that the other options pass: "1 closure". */
 	const avoidedText = (r: Route) => {
 		const passed = new Set(blockingOn([r]).map((h) => h.id));
-		return describeHazards(
-			blockingOn(mapView.alternatives).filter((h) => !passed.has(h.id))
-		);
+		return describeHazards(blockingOn(mapView.alternatives).filter((h) => !passed.has(h.id)));
 	};
 
 	/**
@@ -354,10 +354,7 @@
 						if (d.detour && fresh) offered.push(d);
 					}
 					if (!offered.some((r) => blockingCount(r) === 0)) {
-						toast.show(
-							`Every route passes ${describeHazards(blocking)} — marked in red`,
-							3500
-						);
+						toast.show(`Every route passes ${describeHazards(blocking)} — marked in red`, 3500);
 					}
 				} catch (e) {
 					console.error('Detour planning failed:', e);
@@ -631,6 +628,22 @@
 		}
 	});
 
+	// ── Riding through a closure: evidence it's gone (hazardPasses.ts) ─────────
+	const passes = new PassWatcher();
+	/** only real rides count: never a simulated one, never without GPS */
+	const realRide = $derived(
+		mapView.navigating && location.mode === 'gps' && !navSettings.simulate && !!auth.user
+	);
+
+	$effect(() => {
+		const p = location.position;
+		if (!realRide || !p) return;
+		const through = passes.update(p, Date.now(), hazards.list, auth.user?.id);
+		for (const h of through) {
+			recordOutcome(h.id, 'passed').catch((e) => console.error('Pass not recorded:', e));
+		}
+	});
+
 	async function answer(stillThere: boolean) {
 		const h = asking;
 		if (!h) return;
@@ -661,6 +674,7 @@
 		// a new ride: reports on the route are asked about again
 		dismissed.clear();
 		asked.clear();
+		passes.reset();
 		obstruction = null;
 		// "Record route" setting: the ride records itself from the moment you start.
 		if (navSettings.autoRecord && !ride.recording) {
@@ -873,6 +887,10 @@
 				return;
 			}
 			asked.add(h.id); // off the new route, so don't ask if it's still there
+			// going around someone else's report says it's still there (keeps it on the map)
+			if (realRide && h.user_id !== auth.user?.id) {
+				recordOutcome(h.id, 'rerouted').catch((e) => console.error('Reroute not recorded:', e));
+			}
 			if (asking?.id === h.id) asking = null;
 			// Keep navigating on the new line from where the rider is now.
 			mapView.setRoute(detour, false);
