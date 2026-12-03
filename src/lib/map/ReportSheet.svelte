@@ -12,6 +12,7 @@
 	import {
 		deleteHazard,
 		DESCRIPTION_MAX,
+		DESCRIPTION_MIN,
 		HAZARD_KINDS,
 		ReportError,
 		reportHazard,
@@ -82,6 +83,9 @@
 		setPhoto(file);
 	}
 
+	/** a description is required: at least a few characters (a quick phrase is enough) */
+	const described = $derived(description.trim().length >= DESCRIPTION_MIN);
+
 	const hasPhrase = (phrase: string) => description.toLowerCase().includes(phrase.toLowerCase());
 
 	/** Tap a quick phrase to add it to the description; tap it again to take it out. */
@@ -122,6 +126,7 @@
 		const where = at();
 		if (!kind) return;
 		if (!photo) return toast.show('Take a photo of it first');
+		if (!described) return toast.show('Add a short description first');
 		if (!where) return toast.show('Waiting for your location…');
 		sending = true;
 		failure = null;
@@ -228,7 +233,7 @@
 				{/if}
 			</label>
 			<div class="desc-head">
-				<label for="hazard-desc">Describe it <small>(optional)</small></label>
+				<label for="hazard-desc">Describe it <small>(required)</small></label>
 				<small aria-hidden="true">{description.length}/{DESCRIPTION_MAX}</small>
 			</div>
 			{#if chosen.phrases.length}
@@ -254,11 +259,26 @@
 				rows="2"
 				disabled={sending}
 				bind:value={description}></textarea>
+			{#if !failure && !sending && (!photo || !described)}
+				<!-- why Report is greyed out -->
+				<p class="needed">
+					{!photo && !described
+						? 'Take a photo and add a short description to report it.'
+						: !photo
+							? 'Take a photo to report it.'
+							: 'Add a short description — a quick phrase above is enough.'}
+				</p>
+			{/if}
 			{#if failure}
 				<p class="failure" role="alert">{failure}</p>
 			{/if}
 			<div class="buttons">
-				<button type="button" class="btn primary" disabled={sending || !photo} onclick={send}>
+				<button
+					type="button"
+					class="btn primary"
+					disabled={sending || !photo || !described}
+					onclick={send}
+				>
 					{#if !sending}
 						{failure ? 'Try again' : 'Report'}
 					{:else if step === 'save'}
@@ -448,6 +468,11 @@
 		border-radius: var(--radius-sm);
 		font: inherit;
 		resize: none;
+	}
+	.needed {
+		margin: var(--sp-2) 0 0;
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
 	}
 	.failure {
 		margin: var(--sp-2) 0 0;

@@ -28,6 +28,8 @@ type KindInfo = {
 
 /** Longest description the Report sheet accepts. */
 export const DESCRIPTION_MAX = 280;
+/** shortest description a new report may have (supabase/17_hazard_clearing.sql) */
+export const DESCRIPTION_MIN = 3;
 
 /**
  * The report types offered in the Report sheet, in the sketch's order. Bad Weather
@@ -147,6 +149,12 @@ export interface Hazard {
 	no_votes: number;
 	last_seen_at: string;
 	active: boolean;
+	/**
+	 * Riders (not the reporter) who rode straight through it since it was last
+	 * confirmed (supabase/17_hazard_clearing.sql). Two take a closure or
+	 * construction off the map.
+	 */
+	passed_since?: number;
 }
 
 function db() {
@@ -294,6 +302,27 @@ export async function answerHazard(id: string, stillThere: boolean) {
 	const { error } = await db()
 		.from('hazard_votes')
 		.upsert({ hazard_id: id, user_id: me(), still_there: stillThere, created_at: new Date() });
+	if (error) throw error;
+}
+
+/** Change the description of your own report. */
+export async function updateHazardDescription(id: string, description: string) {
+	const { error } = await db()
+		.from('hazards')
+		.update({ description: description.trim() })
+		.eq('id', id);
+	if (error) throw error;
+}
+
+/**
+ * What you did at someone's report while navigating, as evidence of whether it's
+ * still there: 'passed' = rode straight through it, 'rerouted' = went around it.
+ * One per rider per report (the latest wins). Only the outcome is sent, not the track.
+ */
+export async function recordOutcome(id: string, outcome: 'passed' | 'rerouted') {
+	const { error } = await db()
+		.from('hazard_passes')
+		.upsert({ hazard_id: id, user_id: me(), outcome, created_at: new Date() });
 	if (error) throw error;
 }
 
