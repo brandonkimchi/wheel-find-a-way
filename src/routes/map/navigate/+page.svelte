@@ -7,6 +7,7 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { getRoute, toMapRoute } from '#lib/services/routes.ts';
 	import {
+		ArrowUpDown,
 		Bike,
 		Bookmark,
 		Flag,
@@ -28,6 +29,7 @@
 		TreePine
 	} from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
+	import PlacePicker from '#lib/components/PlacePicker.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import RecentItem from '#lib/components/RecentItem.svelte';
@@ -177,10 +179,9 @@
 		return customStart ?? location.bestPlace;
 	}
 
-	/** A place picked from the lists: the start if that's what's being chosen, else the destination. */
+	/** A place picked from the destination lists. */
 	function choosePlace(p: Place) {
-		if (pickingStart) setStart(p);
-		else planTo(p);
+		planTo(p);
 	}
 
 	/** Use this start (null = back to "My location"), and re-plan if a route was waiting for it. */
@@ -194,20 +195,28 @@
 		else toast.show(p ? `Starting from ${p.name}` : 'Starting from your location');
 	}
 
-	/** "Change" on a planned route: pick another start, then plan to the same place again. */
+	/** Open the start picker. On a planned route, the same destination is planned again after. */
 	function changeStart() {
-		const dest = destination;
-		reset();
-		replanTo = dest;
+		if (destination) {
+			const dest = destination;
+			reset();
+			replanTo = dest;
+		}
 		pickingStart = true;
 	}
 
-	/** Choose the start by tapping the map instead of searching. */
-	function pickStartOnMap() {
-		mapView.startPicking('Tap the map where you want to start', (coord) =>
-			setStart({ name: 'Pinned spot', coord })
-		);
+	/** Swap start and destination (the ⇅ on a planned route), as in the map apps. */
+	function swapEnds() {
+		if (!destination || planning) return;
+		const oldStart = customStart ?? location.bestPlace;
+		customStart = destination;
+		planTo(oldStart, true);
 	}
+
+	/** Recent places for the start picker (newest first). */
+	const pickerRecents = $derived<Place[]>(
+		(recents ?? []).map((p) => ({ name: p.name, coord: p.coord }))
+	);
 
 	/** Stop choosing a start; a route that was waiting for it is planned as it was. */
 	function cancelPickingStart() {
@@ -637,6 +646,9 @@
 	const bannerDistance = (m: number) =>
 		m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : formatDistance(m);
 
+	/** the turn banner's height (px), kept clear when the panel is swiped all the way up */
+	let bannerHeight = $state(0);
+
 	// the camera zooms in a little as a turn comes up
 	$effect(() => {
 		mapView.nextTurnM = mapView.navigating && nextStep ? toNextM : null;
@@ -724,6 +736,9 @@
 	/** Begin the ride: nav mode, tilted follow-camera, big arrow marker. */
 	function startNavigation() {
 		if (!mapView.route) return;
+		// asked here because iPhones only allow it from a tap: the arrow then turns
+		// with the phone when you're standing or walking
+		location.startCompass();
 		mapView.startNavigation();
 		// a new ride: reports on the route are asked about again
 		dismissed.clear();
@@ -1027,26 +1042,29 @@
      any hazard question under it. Stacked, so a card never covers the turn. -->
 <div class="top-stack">
 	{#if mapView.navigating && mapView.route && !arrived}
-		<div class="turn-banner" role="status" aria-live="polite">
-			{#if nextStep}
-				{@const Icon = maneuverIcon(nextStep.maneuver)}
-				<div class="banner-icon"><Icon size={34} strokeWidth={2.6} /></div>
-				<div class="banner-text">
-					<span class="banner-dist">{bannerDistance(toNextM)}</span>
-					<span class="banner-what">{nextStep.instruction}</span>
-				</div>
-			{:else}
-				<div class="banner-icon"><Flag size={30} strokeWidth={2.6} /></div>
-				<div class="banner-text">
-					<span class="banner-dist">{bannerDistance(toNextM)}</span>
-					<span class="banner-what">Arrive at {mapView.route.to.name}</span>
-				</div>
+		<!-- measured, so the directions panel stops below it when swiped up -->
+		<div class="turn-wrap" bind:offsetHeight={bannerHeight}>
+			<div class="turn-banner" role="status" aria-live="polite">
+				{#if nextStep}
+					{@const Icon = maneuverIcon(nextStep.maneuver)}
+					<div class="banner-icon"><Icon size={34} strokeWidth={2.6} /></div>
+					<div class="banner-text">
+						<span class="banner-dist">{bannerDistance(toNextM)}</span>
+						<span class="banner-what">{nextStep.instruction}</span>
+					</div>
+				{:else}
+					<div class="banner-icon"><Flag size={30} strokeWidth={2.6} /></div>
+					<div class="banner-text">
+						<span class="banner-dist">{bannerDistance(toNextM)}</span>
+						<span class="banner-what">Arrive at {mapView.route.to.name}</span>
+					</div>
+				{/if}
+			</div>
+			{#if thenSoon && thenStep}
+				{@const ThenIcon = maneuverIcon(thenStep.maneuver)}
+				<div class="then-chip"><span>Then</span> <ThenIcon size={18} strokeWidth={2.6} /></div>
 			{/if}
 		</div>
-		{#if thenSoon && thenStep}
-			{@const ThenIcon = maneuverIcon(thenStep.maneuver)}
-			<div class="then-chip"><span>Then</span> <ThenIcon size={18} strokeWidth={2.6} /></div>
-		{/if}
 	{/if}
 
 	{#if obstruction}
@@ -1125,8 +1143,22 @@
 	</div>
 {/snippet}
 
+{#if pickingStart}
+	<PlacePicker
+		title="Choose start location"
+		placeholder="Search address, block, postal code"
+		near={location.position ?? location.lastKnown}
+		recents={pickerRecents}
+		onpick={setStart}
+		oncancel={cancelPickingStart}
+	/>
+{/if}
+
 <!-- riding: collapsed is the slim bar, a little taller than usual so it fits -->
-<Panel collapsedHeight={mapView.navigating && !arrived ? 0.17 : 0.12}>
+<Panel
+	collapsedHeight={mapView.navigating && !arrived ? 0.17 : 0.12}
+	reserveTop={mapView.navigating && !arrived && bannerHeight ? bannerHeight + 16 : 0}
+>
 	{#if mapView.navigating && mapView.route}
 		<!-- ── Navigating: turn-by-turn directions ─────────────────────── -->
 		{#if arrived}
@@ -1382,11 +1414,35 @@
 		<!-- where it starts, and a way to change that (not for a saved route's fixed line,
 		     nor the walk to a shared bike, which always starts where you are) -->
 		{#if mapView.route && mapView.route.source !== 'saved' && !rental}
-			<p class="from-line">
-				<LocateFixed size={15} />
-				<span>From <strong>{mapView.route.from.name}</strong></span>
-				<button type="button" disabled={planning} onclick={changeStart}>Change</button>
-			</p>
+			<!-- From / To, like the map apps: tap either end to change it, ⇅ to swap -->
+			<div class="trip">
+				<div class="trip-ends">
+					<button type="button" class="trip-row" disabled={planning} onclick={changeStart}>
+						<span class="dot from" aria-hidden="true"></span>
+						<span class="trip-text">
+							<small>From</small>
+							<strong>{customStart?.name ?? 'Your location'}</strong>
+						</span>
+					</button>
+					<span class="trip-line" aria-hidden="true"></span>
+					<button type="button" class="trip-row" disabled={planning} onclick={reset}>
+						<span class="dot to" aria-hidden="true"><MapPin size={14} /></span>
+						<span class="trip-text">
+							<small>To</small>
+							<strong>{destination.name}</strong>
+						</span>
+					</button>
+				</div>
+				<button
+					type="button"
+					class="swap"
+					aria-label="Swap start and destination"
+					disabled={planning}
+					onclick={swapEnds}
+				>
+					<ArrowUpDown size={20} />
+				</button>
+			</div>
 		{/if}
 
 		{#if mapView.route}
@@ -1508,7 +1564,7 @@
 	{:else}
 		<!-- ── Idle: search + recent + parking near me ─────────────────── -->
 		<SearchBar
-			placeholder={pickingStart ? 'Start from where?' : 'Where to?'}
+			placeholder="Where to?"
 			bind:value={query}
 			onback={() => goto(resolve('/map'))}
 			onsubmit={onSubmit}
@@ -1517,27 +1573,10 @@
 
 		<!-- Where the ride starts. Tap to pick another place; the lists below then
 		     choose the start instead of the destination. -->
-		{#if pickingStart}
-			<div class="from-row picking" role="status">
+		{#if !rental}
+			<button type="button" class="from-row" onclick={changeStart}>
 				<LocateFixed size={18} />
-				<span class="from-text">Search or pick a place to start from</span>
-				<button type="button" onclick={() => setStart(null)}>My location</button>
-				<button type="button" onclick={pickStartOnMap}>Pick on map</button>
-				<button type="button" aria-label="Cancel choosing a start" onclick={cancelPickingStart}>
-					<X size={18} />
-				</button>
-			</div>
-		{:else if !rental}
-			<button
-				type="button"
-				class="from-row"
-				onclick={() => {
-					pickingStart = true;
-					query = '';
-				}}
-			>
-				<LocateFixed size={18} />
-				<span class="from-text">From <strong>{customStart?.name ?? 'My location'}</strong></span>
+				<span class="from-text">From <strong>{customStart?.name ?? 'Your location'}</strong></span>
 				<span class="from-change">Change</span>
 			</button>
 		{/if}
@@ -2041,67 +2080,89 @@
 		font-weight: 700;
 	}
 	/* choosing a start: the row turns into the instruction, with a way out */
-	.from-row.picking {
-		border-color: var(--accent);
-		background: var(--accent-soft);
-	}
-	/* choosing a start: the prompt on its own line, the choices under it */
-	.from-row.picking {
-		flex-wrap: wrap;
-		padding-block: var(--sp-2);
-	}
-	.from-row.picking .from-text {
-		flex-basis: calc(100% - 30px);
-	}
-	.from-row.picking button {
-		flex: none;
-		min-height: 36px;
-		display: inline-flex;
-		align-items: center;
-		padding: 0 var(--sp-2);
-		border: 1.5px solid var(--border-strong);
-		border-radius: 999px;
-		background: var(--surface);
-		color: var(--text);
-		font-size: var(--fs-xs);
-		font-weight: 700;
-		cursor: pointer;
-	}
-	.from-row.picking button :global(svg) {
-		color: inherit;
-	}
-	/* planned route: "From … Change" under the destination */
-	.from-line {
+	/* From / To on a planned route, with the swap button */
+	.trip {
 		display: flex;
 		align-items: center;
 		gap: var(--sp-2);
-		margin: var(--sp-1) 0 0;
-		color: var(--text-muted);
-		font-size: var(--fs-sm);
+		margin: var(--sp-2) 0 var(--sp-1);
+		padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius);
 	}
-	.from-line :global(svg) {
-		flex: none;
-		color: var(--accent);
-	}
-	.from-line span {
+	.trip-ends {
+		flex: 1;
 		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.trip-row {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-3);
+		min-height: 44px;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--text);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.trip-row:disabled {
+		opacity: 0.6;
+	}
+	/* the dotted line between the two ends */
+	.trip-line {
+		width: 0;
+		height: 8px;
+		margin: -4px 0 -4px 7px;
+		border-left: 2px dotted var(--border-strong);
+	}
+	.dot {
+		flex: none;
+		width: 16px;
+		height: 16px;
+		display: grid;
+		place-items: center;
+		border-radius: 50%;
+	}
+	.dot.from {
+		border: 4px solid var(--accent);
+	}
+	.dot.to {
+		color: var(--danger);
+	}
+	.trip-text {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.trip-text small {
+		color: var(--text-muted);
+		font-size: var(--fs-xs);
+		line-height: 1.1;
+	}
+	.trip-text strong {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.from-line strong {
-		color: var(--text);
-	}
-	.from-line button {
+	.swap {
 		flex: none;
-		min-height: 32px;
-		padding: 0 var(--sp-2);
-		border: none;
-		background: none;
-		color: var(--accent);
-		font-size: var(--fs-sm);
-		font-weight: 700;
+		width: 44px;
+		height: 44px;
+		display: grid;
+		place-items: center;
+		padding: 0;
+		border: 1.5px solid var(--border-strong);
+		border-radius: 50%;
+		background: var(--surface);
+		color: var(--text);
 		cursor: pointer;
+	}
+	.swap:disabled {
+		opacity: 0.5;
 	}
 	/* two ways to start, when the route begins somewhere else */
 	.start.two {
@@ -2301,6 +2362,13 @@
 	}
 	/* big and high-contrast, readable at a glance on a bike (Google Maps' green
 	   banner, in the app's blue) */
+	.turn-wrap {
+		align-self: stretch;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--sp-2);
+	}
 	.turn-banner {
 		align-self: stretch;
 		display: flex;

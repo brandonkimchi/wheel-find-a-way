@@ -14,6 +14,7 @@
 	import { ride, saveRecording } from '#lib/stores/ride.svelte.ts';
 
 	function start() {
+		location.startCompass(); // a tap: iPhones allow asking for the compass now
 		ride.start();
 	}
 

@@ -4,6 +4,8 @@ export type LngLat = [number, number];
 export interface Place {
 	name: string;
 	coord: LngLat;
+	/** the street address under the name in search results ("8 Somapah Road, Singapore 487372") */
+	address?: string;
 }
 
 export interface RouteStep {

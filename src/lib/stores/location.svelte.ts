@@ -37,6 +37,8 @@ export type LocationStatus =
 const MAX_ACCURACY_M = 50;
 /** After this long without an accepted fix (ms), take a rough one rather than stay stuck. */
 const STALE_MS = 15_000;
+/** faster than this (m/s, about 7 km/h) the arrow follows the direction of travel, not the compass */
+const RIDING_MS = 2;
 /** Minimum move (metres) to count as real; smaller changes are treated as jitter. */
 const MIN_MOVE_M = 3;
 /** Position smoothing 0–1: fraction of the way to ease toward each new fix. */
@@ -52,8 +54,11 @@ const SMOOTHING = 0.35;
 class Location {
 	mode = $state<LocationMode>('mock');
 	position = $state<LngLat | null>(null);
-	heading = $state(0); // degrees, 0 = north
+	heading = $state(0); // degrees, 0 = north (direction of travel, from GPS)
 	speed = $state(0); // m/s
+	/** where the phone's top points, from its compass (degrees, 0 = north); null = no compass */
+	compass = $state<number | null>(null);
+	#compassOn = false;
 	error = $state<string | null>(null);
 	status = $state<LocationStatus>('searching');
 	/** metres; how precise `position` is (lower is better) */
@@ -255,6 +260,59 @@ class Location {
 		this.accuracy = Infinity;
 		this.position = coord;
 		this.speed = 0;
+	}
+
+	/**
+	 * Which way the rider's arrow points (degrees, 0 = north). Riding: the GPS direction
+	 * of travel, steady on a bike. Standing or walking: the compass, so the arrow turns
+	 * as you turn the phone (like Google Maps). Demo rides use their own heading.
+	 */
+	get facing(): number {
+		if (this.mode === 'mock' || this.compass == null) return this.heading;
+		return this.speed > RIDING_MS ? this.heading : this.compass;
+	}
+
+	/**
+	 * Start reading the compass. iPhones only allow it after asking, and only from a
+	 * tap, so call this from a tap handler (Start navigation, the locate button);
+	 * it does nothing the second time. Android and others start straight away.
+	 */
+	startCompass() {
+		if (this.#compassOn || typeof window === 'undefined') return;
+		const DOE = window.DeviceOrientationEvent as
+			(typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> }) | undefined;
+		if (!DOE) return; // no compass on this device
+		this.#compassOn = true;
+		const listen = () => {
+			// Android/Chrome: absolute orientation; alpha counts anticlockwise from north
+			addEventListener('deviceorientationabsolute', (e) => this.#onOrientation(e));
+			// iPhone: webkitCompassHeading, already clockwise from north
+			addEventListener('deviceorientation', (e) => this.#onOrientation(e));
+		};
+		if (typeof DOE.requestPermission === 'function') {
+			DOE.requestPermission()
+				.then((answer) => {
+					if (answer === 'granted') listen();
+					else this.#compassOn = false; // asked again on the next tap
+				})
+				.catch(() => (this.#compassOn = false));
+		} else {
+			listen();
+		}
+	}
+
+	#onOrientation(e: DeviceOrientationEvent) {
+		const ios = (e as DeviceOrientationEvent & { webkitCompassHeading?: number })
+			.webkitCompassHeading;
+		let deg: number | null = null;
+		if (typeof ios === 'number' && !Number.isNaN(ios)) deg = ios;
+		else if (e.absolute && e.alpha != null) deg = (360 - e.alpha) % 360;
+		if (deg == null) return;
+		// the screen turned sideways: the top of the screen isn't the top of the phone
+		deg = (deg + (screen.orientation?.angle ?? 0)) % 360;
+		// ignore the jitter of a phone held still
+		if (this.compass != null && Math.abs(((deg - this.compass + 540) % 360) - 180) < 3) return;
+		this.compass = deg;
 	}
 
 	stop() {
