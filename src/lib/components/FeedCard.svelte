@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { Bookmark, MessageSquare, Share, Star, Users } from '@lucide/svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
-	import { thumbPath, type SavedRoute } from '#lib/services/routes.ts';
+	import { tagLabel, thumbPath, type SavedRoute } from '#lib/services/routes.ts';
 	import { shareRoute } from '#lib/services/share.ts';
 	import { bookmarks } from '#lib/stores/bookmarks.svelte.ts';
 	import Avatar from './Avatar.svelte';
@@ -27,6 +27,11 @@
 		<p class="route">{route.name}</p>
 		<p class="meta">{formatDistance(route.distance_m)} · {formatDuration(route.duration_s)}</p>
 		{#if route.description}<p class="description">{route.description}</p>{/if}
+		{#if route.tags?.length}
+			<ul class="tags" aria-label="Tags">
+				{#each route.tags as t (t)}<li>{tagLabel(t)}</li>{/each}
+			</ul>
+		{/if}
 		<RouteThumb path={thumbPath(route.coordinates)} id={route.id} coords={route.coordinates} />
 	</a>
 
@@ -72,6 +77,22 @@
 		width: fit-content;
 		color: inherit;
 		text-decoration: none;
+	}
+	.tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		margin: 0 0 var(--sp-3);
+		padding: 0;
+		list-style: none;
+	}
+	.tags li {
+		padding: 2px var(--sp-2);
+		border: 1px solid var(--border-strong);
+		border-radius: 999px;
+		color: var(--text);
+		font-size: var(--fs-xs);
+		font-weight: 600;
 	}
 	.audience {
 		display: inline-flex;

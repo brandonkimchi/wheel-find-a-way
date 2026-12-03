@@ -8,6 +8,27 @@ import type { LngLat, Place, Route, RouteStep } from '#lib/types.ts';
 
 export type RouteKind = 'recorded' | 'planned';
 
+/**
+ * What a route is about, picked by its owner (supabase/16_route_tags.sql keeps the
+ * same list). Shown on the cards and counted in the feed's filters.
+ */
+export const ROUTE_TAGS = [
+	{ id: 'scenic', label: 'Scenic' },
+	{ id: 'park_connector', label: 'Park connector' },
+	{ id: 'nature', label: 'Nature' },
+	{ id: 'commute', label: 'Commute' },
+	{ id: 'leisure', label: 'Leisure' },
+	{ id: 'family', label: 'Family-friendly' },
+	{ id: 'beginner', label: 'Beginner-friendly' },
+	{ id: 'workout', label: 'Workout' },
+	{ id: 'food', label: 'Food stops' },
+	{ id: 'night', label: 'Night ride' }
+] as const;
+export type RouteTag = (typeof ROUTE_TAGS)[number]['id'];
+/** most tags one route can have (the database enforces it too) */
+export const TAGS_MAX = 5;
+export const tagLabel = (id: string) => ROUTE_TAGS.find((t) => t.id === id)?.label ?? id;
+
 /** Who can see a route (supabase/15_share_audience.sql). */
 export type Visibility = 'private' | 'followers' | 'public';
 
@@ -25,6 +46,8 @@ export interface SavedRoute {
 	name: string;
 	/** the owner's notes about the route, '' if none (supabase/12_route_details.sql) */
 	description?: string;
+	/** what it's about (ROUTE_TAGS); missing before supabase/16_route_tags.sql is run */
+	tags?: RouteTag[];
 	waypoints: Place[];
 	coordinates: LngLat[];
 	steps: RouteStep[];
@@ -152,9 +175,14 @@ export async function createRoute(route: NewRoute): Promise<string> {
 export const NAME_MAX = 120;
 export const DESCRIPTION_MAX = 500;
 
-/** Rename your route and change its description. */
-export async function updateRouteDetails(id: string, name: string, description: string) {
-	const { error } = await db().from('routes').update({ name, description }).eq('id', id);
+/** Rename your route and change its description and tags. */
+export async function updateRouteDetails(
+	id: string,
+	name: string,
+	description: string,
+	tags: RouteTag[]
+) {
+	const { error } = await db().from('routes').update({ name, description, tags }).eq('id', id);
 	if (error) throw error;
 }
 

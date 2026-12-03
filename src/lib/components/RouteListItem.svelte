@@ -1,5 +1,6 @@
 <script lang="ts">
-	// One row of the Saved Routes list: name, km · time, author, thumbnail.
+	// One row of a route list (Saved Routes, a rider's shared routes): name, km · time,
+	// author, and the route on a small map.
 	import { resolve } from '$app/paths';
 	import { Bike, CircleUser, MapPin } from '@lucide/svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
@@ -20,7 +21,10 @@
 		</p>
 		<p class="meta"><CircleUser size={15} /> {route.author?.username ?? 'Unknown'}</p>
 	</div>
-	<div class="thumb"><RouteThumb path={thumbPath(route.coordinates)} /></div>
+	<!-- the route on the real map (like the feed cards), the plain line until it's drawn -->
+	<div class="thumb">
+		<RouteThumb path={thumbPath(route.coordinates)} id={route.id} coords={route.coordinates} />
+	</div>
 </a>
 
 <style>

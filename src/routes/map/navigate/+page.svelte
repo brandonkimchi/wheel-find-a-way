@@ -200,8 +200,16 @@
 		pickingStart = true;
 	}
 
+	/** Choose the start by tapping the map instead of searching. */
+	function pickStartOnMap() {
+		mapView.startPicking('Tap the map where you want to start', (coord) =>
+			setStart({ name: 'Pinned spot', coord })
+		);
+	}
+
 	/** Stop choosing a start; a route that was waiting for it is planned as it was. */
 	function cancelPickingStart() {
+		mapView.stopPicking();
 		pickingStart = false;
 		query = '';
 		const dest = replanTo;
@@ -1416,6 +1424,7 @@
 				<LocateFixed size={18} />
 				<span class="from-text">Search or pick a place to start from</span>
 				<button type="button" onclick={() => setStart(null)}>My location</button>
+				<button type="button" onclick={pickStartOnMap}>Pick on map</button>
 				<button type="button" aria-label="Cancel choosing a start" onclick={cancelPickingStart}>
 					<X size={18} />
 				</button>
@@ -1940,6 +1949,14 @@
 	.from-row.picking {
 		border-color: var(--accent);
 		background: var(--accent-soft);
+	}
+	/* choosing a start: the prompt on its own line, the choices under it */
+	.from-row.picking {
+		flex-wrap: wrap;
+		padding-block: var(--sp-2);
+	}
+	.from-row.picking .from-text {
+		flex-basis: calc(100% - 30px);
 	}
 	.from-row.picking button {
 		flex: none;

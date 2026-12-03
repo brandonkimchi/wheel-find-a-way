@@ -4,16 +4,22 @@
 	import FeedCard from '#lib/components/FeedCard.svelte';
 	import LoadError from '#lib/components/LoadError.svelte';
 	import PillTabs from '#lib/components/PillTabs.svelte';
+	import RouteFilters from '#lib/components/RouteFilters.svelte';
+	import { matches, NO_FILTER, type RouteFilter } from '#lib/routeFilters.ts';
 	import { listFollowing } from '#lib/services/follows.ts';
 	import { listFeed, type SavedRoute } from '#lib/services/routes.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { bookmarks } from '#lib/stores/bookmarks.svelte.ts';
+	import { location } from '#lib/stores/location.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
 
 	let routes = $state<SavedRoute[] | null>(null);
 	let failed = $state(false);
 	/** bumped by "Try again" to load again */
 	let attempt = $state(0);
+	/** chips over the feed: Near me, a length, tags (kept when you switch tabs) */
+	let filter = $state<RouteFilter>(NO_FILTER);
+	const shown = $derived(routes?.filter((r) => matches(r, filter, location.best)) ?? []);
 
 	type Tab = 'everyone' | 'following';
 	const TABS: { id: Tab; label: string }[] = [
@@ -85,8 +91,11 @@
 			{/if}
 		</p>
 	{:else if routes}
-		{#each routes as route (route.id)}
+		<RouteFilters {routes} bind:filter shown={shown.length} />
+		{#each shown as route (route.id)}
 			<FeedCard {route} />
+		{:else}
+			<p class="empty">No routes match these filters.</p>
 		{/each}
 	{/if}
 </div>
