@@ -159,6 +159,23 @@ class MapViewStore {
 	/** Live panel height as a fraction (0–1) of the map area, updated during drag. */
 	panelFraction = $state(0.55);
 
+	/**
+	 * A page asking the swipeable panel to move to a height (e.g. Navigate shrinks it
+	 * to a slim bar when a ride starts). `n` counts requests, so the same height can be
+	 * asked for twice and a panel ignores requests made before it appeared.
+	 */
+	panelRequest = $state<{ snap: 'collapsed' | 'default' | 'full'; n: number } | null>(null);
+
+	requestPanel(snap: 'collapsed' | 'default' | 'full') {
+		this.panelRequest = { snap, n: (this.panelRequest?.n ?? 0) + 1 };
+	}
+
+	/**
+	 * While navigating: metres to the next turn (null when there's none), so the
+	 * camera can zoom in a little as a turn comes up, like Google Maps does.
+	 */
+	nextTurnM = $state<number | null>(null);
+
 	/** Clear everything the Navigate flow put on the map. */
 	/**
 	 * The hazard report a card is asking about right now (reroute? still there?),

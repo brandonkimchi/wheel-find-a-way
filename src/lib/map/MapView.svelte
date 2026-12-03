@@ -38,7 +38,7 @@
 	import { createHazardMarker, type HazardMarker } from './hazardMarker.ts';
 	import { createEndMarker, createRouteMarker, type RouteMarker } from './routeMarker.ts';
 	import { createNavMarkerElement } from './userMarker.ts';
-	import { distanceToLine, nearestIndex } from '#lib/geo.ts';
+	import { bearing, distanceToLine, nearestIndex, pointAhead } from '#lib/geo.ts';
 	import './bikeMarker.css';
 	import './hazardMarker.css';
 	import './routeMarker.css';
@@ -117,7 +117,44 @@
 
 	/** Tilted, zoomed-in camera for the on-the-ground navigation feel. */
 	const NAV_PITCH = 55;
-	const NAV_ZOOM = 17.5;
+	const NAV_ZOOM = 17.2;
+	/** a little closer as a turn comes up, so you can see which way it goes */
+	const NAV_ZOOM_TURN = 17.9;
+	const TURN_ZOOM_WITHIN_M = 120;
+	/** on the route if within this; further off, face the GPS heading instead */
+	const ON_ROUTE_M = 40;
+	/** dragged the map while riding: stop following for this long (or until re-centre) */
+	const FOLLOW_PAUSE_MS = 10_000;
+
+	/** the rider moved the map by hand during navigation: don't snap it back yet */
+	let followPaused = $state(false);
+	let followTimer: ReturnType<typeof setTimeout> | undefined;
+
+	/**
+	 * Which way to face while riding: along the route just ahead of you (steady,
+	 * like Google Maps), not the raw GPS heading, which swings about at low speed.
+	 * Off the route, the GPS heading is all there is.
+	 */
+	function navBearing(line: [number, number][], p: [number, number]): number {
+		if (line.length < 2 || distanceToLine(p, line) > ON_ROUTE_M) return location.heading;
+		const here = pointAhead(line, p, 0);
+		const ahead = pointAhead(line, p, 30);
+		return here[0] === ahead[0] && here[1] === ahead[1] ? location.heading : bearing(here, ahead);
+	}
+
+	/**
+	 * Camera padding while navigating: you sit low on the screen, just above the
+	 * bottom bar, so most of the view is the road ahead (as in Waze and Google Maps).
+	 */
+	function navPadding() {
+		const h = map?.getContainer().clientHeight ?? 0;
+		return {
+			top: Math.round(h * 0.42),
+			bottom: Math.round(h * mapView.panelFraction) + 16,
+			left: 0,
+			right: 0
+		};
+	}
 
 	// Ask for GPS on mount so the browser permission prompt appears immediately.
 	// If the user denies, location.error will be set and the marker stays hidden.
@@ -152,6 +189,9 @@
 		// Picking a spot (mapView.startPicking): the tap is the answer. Registered
 		// first (before the map loads, so an early tap counts too) and before the
 		// route-choice handler, which checks defaultPrevented, so it wins.
+		// a hand on the map mid-ride (not the camera following you) pauses following
+		map.on('dragstart', pauseFollow);
+
 		map.on('click', (e) => {
 			const pick = mapView.pick;
 			if (!pick) return;
@@ -312,13 +352,38 @@
 			const idx = nearestIndex(coords, pos);
 			if (idx > mapView.progressIndex) mapView.progressIndex = idx;
 		}
+		if (followPaused) return; // looking around the map: leave the camera be
+		const turnSoon = mapView.nextTurnM != null && mapView.nextTurnM < TURN_ZOOM_WITHIN_M;
 		map.easeTo({
 			center: pos ?? map.getCenter(),
-			bearing: location.heading,
+			bearing: pos ? navBearing(coords, pos) : map.getBearing(),
 			pitch: NAV_PITCH,
-			zoom: Math.max(map.getZoom(), NAV_ZOOM),
-			duration: 600
+			zoom: turnSoon ? NAV_ZOOM_TURN : NAV_ZOOM,
+			padding: navPadding(),
+			duration: 900,
+			easing: (t) => t // steady glide between GPS fixes, no ease-in/out wobble
 		});
+	});
+
+	// Dragging the map mid-ride pauses following (look ahead, check a street), and it
+	// resumes by itself after a few seconds, or straight away with re-centre.
+	function pauseFollow() {
+		if (!mapView.navigating) return;
+		followPaused = true;
+		clearTimeout(followTimer);
+		followTimer = setTimeout(() => (followPaused = false), FOLLOW_PAUSE_MS);
+	}
+
+	// Thicker route line while riding, so it reads at a glance.
+	$effect(() => {
+		const nav = mapView.navigating;
+		if (!mapReady || !map) return;
+		map.setPaintProperty('route-line', 'line-width', nav ? 9 : 5);
+		map.setPaintProperty('route-casing', 'line-width', nav ? 14 : 9);
+		if (!nav) {
+			followPaused = false;
+			clearTimeout(followTimer);
+		}
 	});
 
 	// Toggle the marker between the planning cone and the big arrow puck, and
@@ -350,8 +415,9 @@
 				map.easeTo({ center: pos, pitch: NAV_PITCH, zoom: NAV_ZOOM, duration: 700 });
 			}
 		}
-		// Leaving nav mode: flatten the camera back to top-down.
-		if (!nav) map.easeTo({ pitch: 0, duration: 400 });
+		// Leaving nav mode: flatten the camera back to top-down, rider in the middle again.
+		if (!nav)
+			map.easeTo({ pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 400 });
 	});
 
 	// ── Rotate the heading cone ───────────────────────────────────────────
@@ -665,6 +731,14 @@
 	});
 
 	function recenter() {
+		// navigating: hand the camera back to the ride (it re-frames on the next fix)
+		if (mapView.navigating) {
+			followPaused = false;
+			clearTimeout(followTimer);
+			const pos = location.position;
+			if (map && pos) map.easeTo({ center: pos, padding: navPadding(), duration: 500 });
+			return;
+		}
 		const pos = location.position;
 		if (!pos) {
 			// No position yet — ask for GPS permission. The browser will show its
@@ -710,18 +784,23 @@
 		</div>
 	{/if}
 
-	<button class="ctrl compass" type="button" aria-label="Reset to north" onclick={resetNorth}>
-		<Compass size={24} />
-	</button>
+	<!-- riding: the map turns with the road on its own, and the turn banner sits up here -->
+	{#if !mapView.navigating}
+		<button class="ctrl compass" type="button" aria-label="Reset to north" onclick={resetNorth}>
+			<Compass size={24} />
+		</button>
+	{/if}
 	<button
 		class="ctrl recenter"
 		class:hidden={!controlsVisible}
 		style="bottom: {controlsBottom}"
 		type="button"
+		class:resume={mapView.navigating && followPaused}
 		aria-label="Recenter on my location"
 		onclick={recenter}
 	>
 		<Navigation size={22} />
+		{#if mapView.navigating && followPaused}<span>Re-centre</span>{/if}
 	</button>
 	<button
 		class="report"
@@ -921,6 +1000,16 @@
 	.recenter {
 		left: var(--sp-3);
 		border-radius: var(--radius-sm);
+	}
+	/* moved the map mid-ride: a labelled button to get back to following */
+	.recenter.resume {
+		width: auto;
+		gap: var(--sp-1);
+		padding: 0 var(--sp-3);
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-weight: 700;
 	}
 	.recenter :global(svg) {
 		transform: rotate(-90deg); /* arrow points up-left like the sketch */

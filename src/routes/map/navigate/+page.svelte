@@ -597,7 +597,61 @@
 		}
 		return i;
 	});
-	const currentStep = $derived(mapView.route?.steps[currentStepIndex] ?? null);
+
+	// ── Live numbers for the turn banner and the bottom bar (like Google Maps) ──
+	/** metres from the start of the line to each of its points */
+	const navCum = $derived(mapView.route ? cumulative(mapView.route.coordinates) : []);
+	/** how far along the route the rider is (metres), between points too */
+	const along = $derived.by(() => {
+		const line = mapView.route?.coordinates;
+		if (!line || !navCum.length) return 0;
+		const i = Math.min(mapView.progressIndex, line.length - 1);
+		const p = location.position;
+		const next = navCum[i + 1] ?? navCum[i];
+		// past point i towards i+1, never beyond it
+		return p ? Math.min(next, navCum[i] + distance(line[i], p)) : navCum[i];
+	});
+	/** the turn coming up (null on the last stretch) and the one after it */
+	const nextStep = $derived(mapView.route?.steps[currentStepIndex + 1] ?? null);
+	const thenStep = $derived(mapView.route?.steps[currentStepIndex + 2] ?? null);
+	/** metres to the next turn, or to the destination on the last stretch */
+	const toNextM = $derived(
+		Math.max(0, (nextStep ? navCum[nextStep.startIndex] : (navCum.at(-1) ?? 0)) - along)
+	);
+	const leftM = $derived(Math.max(0, (navCum.at(-1) ?? 0) - along));
+	const leftS = $derived(
+		mapView.route ? (mapView.route.duration * leftM) / Math.max(1, mapView.route.distance) : 0
+	);
+	/** arrival time, refreshed with each GPS fix */
+	const eta = $derived(
+		new Date(Date.now() + leftS * 1000).toLocaleTimeString('en-SG', {
+			hour: 'numeric',
+			minute: '2-digit'
+		})
+	);
+	/** "Then turn left" only when that turn comes close after the next one */
+	const thenSoon = $derived(
+		!!nextStep && !!thenStep && navCum[thenStep.startIndex] - navCum[nextStep.startIndex] < 150
+	);
+	/** distances in the banner: rounded the way a rider reads them */
+	const bannerDistance = (m: number) =>
+		m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : formatDistance(m);
+
+	// the camera zooms in a little as a turn comes up
+	$effect(() => {
+		mapView.nextTurnM = mapView.navigating && nextStep ? toNextM : null;
+	});
+
+	// Riding: the panel shrinks to the slim bar so the map gets the screen (swipe up
+	// for the directions). Arrived, or not navigating: back to its usual height.
+	let lastPanelWant: 'collapsed' | 'default' | null = null;
+	$effect(() => {
+		const want = mapView.navigating && !arrived ? 'collapsed' : 'default';
+		if (want === lastPanelWant) return;
+		const first = lastPanelWant === null;
+		lastPanelWant = want;
+		if (!first || want === 'collapsed') untrack(() => mapView.requestPanel(want));
+	});
 
 	// ── "Is the hazard still there?" ─────────────────────────────────────────
 	/** ask about someone else's report once we're this close (metres) */
@@ -969,63 +1023,90 @@
 	});
 </script>
 
-{#if obstruction}
-	<!-- the card takes the type's colour and badge, the same as its pin on the map -->
-	<div
-		class="hazard-ask obstruction"
-		role="alertdialog"
-		aria-labelledby="obstruction-title"
-		style="--pin: {kindInfo(obstruction.kind).color}"
-	>
-		<p id="obstruction-title">
-			<HazardBadge kind={obstruction.kind} />
-			<span>
-				{#if ownReport}
-					{kindLabel(obstruction.kind)} reported — reroute around it?
-				{:else}
-					Reroute around the {kindNoun(obstruction.kind)}, or keep going?
-				{/if}
-			</span>
-		</p>
-		<!-- short on purpose: the description and photo were on the "still there?" card
-		     a moment ago (or it's your own report) -->
-		<p class="ask-desc">
-			{confirmed ? 'Thanks for confirming.' : 'Thanks — other riders will see this.'}
-		</p>
-		<div class="ask-buttons">
-			<button type="button" class="primary" disabled={bypassing} onclick={bypass}>
-				{bypassing ? `Finding a way around the ${kindNoun(obstruction.kind)}…` : 'Reroute'}
-			</button>
-			<button type="button" disabled={bypassing} onclick={ignoreObstruction}>Keep going</button>
+<!-- Over the top of the map: the next turn while riding (big, like Google Maps), then
+     any hazard question under it. Stacked, so a card never covers the turn. -->
+<div class="top-stack">
+	{#if mapView.navigating && mapView.route && !arrived}
+		<div class="turn-banner" role="status" aria-live="polite">
+			{#if nextStep}
+				{@const Icon = maneuverIcon(nextStep.maneuver)}
+				<div class="banner-icon"><Icon size={34} strokeWidth={2.6} /></div>
+				<div class="banner-text">
+					<span class="banner-dist">{bannerDistance(toNextM)}</span>
+					<span class="banner-what">{nextStep.instruction}</span>
+				</div>
+			{:else}
+				<div class="banner-icon"><Flag size={30} strokeWidth={2.6} /></div>
+				<div class="banner-text">
+					<span class="banner-dist">{bannerDistance(toNextM)}</span>
+					<span class="banner-what">Arrive at {mapView.route.to.name}</span>
+				</div>
+			{/if}
 		</div>
-	</div>
-{:else if asking}
-	<div class="hazard-ask" role="alertdialog" aria-labelledby="ask-title">
-		<p id="ask-title" class="ask-title">
-			<HazardBadge kind={asking.kind} />
-			<span>
-				{#if askingAhead != null}
-					{kindLabel(asking.kind)}
-					{askingAhead < 30 ? 'just ahead' : `${formatDistance(askingAhead)} ahead`} — is it still there?
-				{:else}
-					Is the {kindNoun(asking.kind)} still there?
-				{/if}
-			</span>
-		</p>
-		{#if asking.description}<p class="ask-desc">{asking.description}</p>{/if}
-		{#if asking.photo_url}
-			<div class="ask-photo">
-				<HazardPhoto url={asking.photo_url} label={kindLabel(asking.kind)} />
-			</div>
+		{#if thenSoon && thenStep}
+			{@const ThenIcon = maneuverIcon(thenStep.maneuver)}
+			<div class="then-chip"><span>Then</span> <ThenIcon size={18} strokeWidth={2.6} /></div>
 		{/if}
-		<div class="ask-buttons">
-			<button type="button" onclick={() => answer(true)}>Yes</button>
-			<button type="button" onclick={() => answer(false)}>No</button>
+	{/if}
+
+	{#if obstruction}
+		<!-- the card takes the type's colour and badge, the same as its pin on the map -->
+		<div
+			class="hazard-ask obstruction"
+			role="alertdialog"
+			aria-labelledby="obstruction-title"
+			style="--pin: {kindInfo(obstruction.kind).color}"
+		>
+			<p id="obstruction-title">
+				<HazardBadge kind={obstruction.kind} />
+				<span>
+					{#if ownReport}
+						{kindLabel(obstruction.kind)} reported — reroute around it?
+					{:else}
+						Reroute around the {kindNoun(obstruction.kind)}, or keep going?
+					{/if}
+				</span>
+			</p>
+			<!-- short on purpose: the description and photo were on the "still there?" card
+			     a moment ago (or it's your own report) -->
+			<p class="ask-desc">
+				{confirmed ? 'Thanks for confirming.' : 'Thanks — other riders will see this.'}
+			</p>
+			<div class="ask-buttons">
+				<button type="button" class="primary" disabled={bypassing} onclick={bypass}>
+					{bypassing ? `Finding a way around the ${kindNoun(obstruction.kind)}…` : 'Reroute'}
+				</button>
+				<button type="button" disabled={bypassing} onclick={ignoreObstruction}>Keep going</button>
+			</div>
 		</div>
-	</div>
-{:else if thanked}
-	<div class="hazard-ask" role="status"><p>Thank you for reporting</p></div>
-{/if}
+	{:else if asking}
+		<div class="hazard-ask" role="alertdialog" aria-labelledby="ask-title">
+			<p id="ask-title" class="ask-title">
+				<HazardBadge kind={asking.kind} />
+				<span>
+					{#if askingAhead != null}
+						{kindLabel(asking.kind)}
+						{askingAhead < 30 ? 'just ahead' : `${formatDistance(askingAhead)} ahead`} — is it still there?
+					{:else}
+						Is the {kindNoun(asking.kind)} still there?
+					{/if}
+				</span>
+			</p>
+			{#if asking.description}<p class="ask-desc">{asking.description}</p>{/if}
+			{#if asking.photo_url}
+				<div class="ask-photo">
+					<HazardPhoto url={asking.photo_url} label={kindLabel(asking.kind)} />
+				</div>
+			{/if}
+			<div class="ask-buttons">
+				<button type="button" onclick={() => answer(true)}>Yes</button>
+				<button type="button" onclick={() => answer(false)}>No</button>
+			</div>
+		</div>
+	{:else if thanked}
+		<div class="hazard-ask" role="status"><p>Thank you for reporting</p></div>
+	{/if}
+</div>
 
 <!-- How to get a shared bike once you're at the parking: the app can't unlock one
      itself, so it points to the companies that can. -->
@@ -1044,7 +1125,8 @@
 	</div>
 {/snippet}
 
-<Panel>
+<!-- riding: collapsed is the slim bar, a little taller than usual so it fits -->
+<Panel collapsedHeight={mapView.navigating && !arrived ? 0.17 : 0.12}>
 	{#if mapView.navigating && mapView.route}
 		<!-- ── Navigating: turn-by-turn directions ─────────────────────── -->
 		{#if arrived}
@@ -1098,15 +1180,13 @@
 				{/if}
 			</div>
 		{:else}
-			<div class="nav-head">
-				{#if currentStep}
-					{@const Icon = maneuverIcon(currentStep.maneuver)}
-					<div class="turn-icon"><Icon size={28} /></div>
-					<div class="turn-text">
-						<span class="instruction">{currentStep.instruction}</span>
-						<span class="turn-dist">{formatDistance(currentStep.distance)}</span>
-					</div>
-				{/if}
+			<!-- the slim bar (the turn itself is in the banner over the map): when you'll
+			     get there, what's left, End. Swipe up for every direction. -->
+			<div class="nav-bar">
+				<div class="nav-left">
+					<span class="eta"><strong>{eta}</strong> arrival</span>
+					<span class="left">{formatDuration(leftS)} · {formatDistance(leftM)}</span>
+				</div>
 				<button class="end" type="button" aria-label="End navigation" onclick={endNavigation}>
 					<Square size={16} /> End
 				</button>
@@ -1145,7 +1225,7 @@
 		{/if}
 
 		<p class="summary">
-			<strong>{formatDistance(mapView.route.distance)}</strong>
+			Whole route <strong>{formatDistance(mapView.route.distance)}</strong>
 			· {formatDuration(mapView.route.duration)}
 			{#if pathsLabel(mapView.route)}
 				<span class="src"><TreePine size={13} /> {pathsLabel(mapView.route)}</span>
@@ -1604,12 +1684,9 @@
 	}
 
 	/* ── "Is the hazard still there?" card over the map ─────────────── */
+	/* inside .top-stack, under the turn banner when riding */
 	.hazard-ask {
-		position: absolute;
-		top: var(--sp-3);
-		left: var(--sp-3);
-		right: var(--sp-3);
-		z-index: 25;
+		align-self: stretch;
 		padding: var(--sp-3) var(--sp-4);
 		border: 1.5px solid var(--border-strong);
 		border-radius: var(--radius);
@@ -2179,11 +2256,100 @@
 	}
 
 	/* ── Navigating: directions ─────────────────────────────────────── */
-	.nav-head {
+	/* the slim bar: arrival time and what's left, End on the right */
+	.nav-bar {
 		display: flex;
 		align-items: center;
 		gap: var(--sp-3);
-		margin-top: var(--sp-1);
+		min-height: 48px;
+	}
+	.nav-left {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.eta {
+		font-size: var(--fs-lg);
+		color: var(--text-muted);
+	}
+	.eta strong {
+		color: var(--accent);
+		font-weight: 800;
+	}
+	.left {
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+		font-weight: 600;
+	}
+
+	/* ── Over the map: the next turn, then any hazard card ─────────── */
+	.top-stack {
+		position: absolute;
+		top: var(--sp-2);
+		left: var(--sp-2);
+		right: var(--sp-2);
+		z-index: 25;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--sp-2);
+		pointer-events: none; /* the map stays draggable between the cards */
+	}
+	.top-stack > :global(*) {
+		pointer-events: auto;
+	}
+	/* big and high-contrast, readable at a glance on a bike (Google Maps' green
+	   banner, in the app's blue) */
+	.turn-banner {
+		align-self: stretch;
+		display: flex;
+		align-items: center;
+		gap: var(--sp-3);
+		padding: var(--sp-3) var(--sp-4);
+		border-radius: var(--radius);
+		background: var(--accent);
+		color: var(--accent-ink);
+		box-shadow: var(--shadow);
+	}
+	.banner-icon {
+		flex: none;
+		display: grid;
+		place-items: center;
+	}
+	.banner-text {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.banner-dist {
+		font-size: 28px;
+		font-weight: 800;
+		line-height: 1.1;
+		font-variant-numeric: tabular-nums;
+	}
+	.banner-what {
+		font-size: var(--fs-md);
+		font-weight: 700;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+	}
+	.then-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		margin-top: calc(-1 * var(--sp-1));
+		padding: 4px var(--sp-3);
+		border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+		background: #0848b4;
+		color: #fff;
+		font-size: var(--fs-sm);
+		font-weight: 700;
 	}
 	/* ── Arrived ──────────────────────────────────────────────────── */
 	.arrived {
@@ -2204,16 +2370,6 @@
 		flex-direction: column;
 		gap: var(--sp-2);
 		margin: var(--sp-3) 0;
-	}
-	.turn-icon {
-		flex: none;
-		width: 48px;
-		height: 48px;
-		display: grid;
-		place-items: center;
-		border-radius: var(--radius);
-		background: var(--accent-soft);
-		color: var(--accent);
 	}
 	.turn-text {
 		flex: 1;

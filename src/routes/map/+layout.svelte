@@ -68,7 +68,8 @@
 	onAlternativeSelect={(i) => mapView.chooseAlternative(i)}
 />
 
-<div class="chips">
+<!-- hidden while riding: the turn banner is up here, and the panel shows the recording -->
+<div class="chips" class:riding={mapView.navigating}>
 	{#if ride.recording}
 		<a
 			class="chip"
@@ -104,6 +105,9 @@
 <style>
 	/* Chips top-left over the map (the compass sits top-right): the live recording,
 	   and "Demo" while Simulate ride is on. */
+	.chips.riding {
+		display: none;
+	}
 	.chips {
 		position: absolute;
 		top: var(--sp-3);
