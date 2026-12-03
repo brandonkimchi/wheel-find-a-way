@@ -32,7 +32,11 @@
 		setVisibility,
 		toMapRoute,
 		updateRouteDetails,
+		ROUTE_TAGS,
+		tagLabel,
+		TAGS_MAX,
 		VISIBILITY,
+		type RouteTag,
 		type SavedRoute,
 		type Visibility
 	} from '#lib/services/routes.ts';
@@ -52,6 +56,7 @@
 	let editing = $state(false);
 	let draftName = $state('');
 	let draftDescription = $state('');
+	let draftTags = $state<RouteTag[]>([]);
 
 	const mine = $derived(route?.user_id === auth.user?.id);
 
@@ -141,7 +146,14 @@
 	function startEdit() {
 		draftName = route!.name;
 		draftDescription = route!.description ?? '';
+		draftTags = [...(route!.tags ?? [])];
 		editing = true;
+	}
+
+	function toggleTag(id: RouteTag) {
+		if (draftTags.includes(id)) draftTags = draftTags.filter((t) => t !== id);
+		else if (draftTags.length >= TAGS_MAX) toast.show(`Up to ${TAGS_MAX} tags`);
+		else draftTags = [...draftTags, id];
 	}
 
 	const saveEdit = (e: SubmitEvent) => {
@@ -150,9 +162,11 @@
 		const description = draftDescription.trim();
 		if (!name) return toast.show('Give the route a name');
 		run(async () => {
-			await updateRouteDetails(route!.id, name, description);
+			const tags = [...draftTags];
+			await updateRouteDetails(route!.id, name, description, tags);
 			route!.name = name;
 			route!.description = description;
+			route!.tags = tags;
 			editing = false;
 			toast.show('Route updated');
 		}, 'Could not save changes');
@@ -286,6 +300,21 @@
 						placeholder="What's it like? Shade, slopes, good stops…"></textarea>
 					<small class="count">{draftDescription.length}/{DESCRIPTION_MAX}</small>
 				</label>
+				<fieldset class="tag-pick">
+					<legend>Tags <small>(up to {TAGS_MAX}, so riders can find it)</small></legend>
+					<div class="tag-options">
+						{#each ROUTE_TAGS as t (t.id)}
+							<button
+								type="button"
+								class:on={draftTags.includes(t.id)}
+								aria-pressed={draftTags.includes(t.id)}
+								onclick={() => toggleTag(t.id)}
+							>
+								{t.label}
+							</button>
+						{/each}
+					</div>
+				</fieldset>
 				<div class="edit-actions">
 					<Button variant="secondary" onclick={() => (editing = false)} disabled={busy}>
 						Cancel
@@ -293,8 +322,13 @@
 					<Button type="submit" disabled={busy}>Save</Button>
 				</div>
 			</form>
-		{:else if route.description}
-			<p class="description">{route.description}</p>
+		{:else}
+			{#if route.description}<p class="description">{route.description}</p>{/if}
+			{#if route.tags?.length}
+				<ul class="tags" aria-label="Tags">
+					{#each route.tags as t (t)}<li>{tagLabel(t)}</li>{/each}
+				</ul>
+			{/if}
 		{/if}
 
 		<div class="stats">
@@ -500,6 +534,55 @@
 		margin: var(--sp-4) 0 0;
 		white-space: pre-line;
 		overflow-wrap: anywhere;
+	}
+	.tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		margin: var(--sp-3) 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.tags li {
+		padding: 2px var(--sp-2);
+		border: 1px solid var(--border-strong);
+		border-radius: 999px;
+		font-size: var(--fs-xs);
+		font-weight: 600;
+	}
+	.tag-pick {
+		margin: 0;
+		padding: 0;
+		border: none;
+		min-width: 0;
+	}
+	.tag-pick legend {
+		margin-bottom: var(--sp-1);
+		padding: 0;
+		font-size: var(--fs-sm);
+		font-weight: 600;
+	}
+	.tag-options {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--sp-1);
+	}
+	.tag-options button {
+		min-height: 34px;
+		padding: 0 var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font: inherit;
+		font-size: var(--fs-sm);
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.tag-options button.on {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
 	}
 	.stats {
 		display: flex;

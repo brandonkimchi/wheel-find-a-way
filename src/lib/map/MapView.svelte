@@ -23,7 +23,7 @@
 	import maplibreglWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { Protocol, PMTiles } from 'pmtiles';
-	import { Compass, Navigation, TriangleAlert } from '@lucide/svelte';
+	import { Compass, Crosshair, Navigation, TriangleAlert } from '@lucide/svelte';
 	import HazardCard from './HazardCard.svelte';
 	import ReportSheet from './ReportSheet.svelte';
 	import { basemapStyle, PMTILES_URL } from './basemap.ts';
@@ -149,6 +149,17 @@
 			style: basemapStyle()
 		});
 
+		// Picking a spot (mapView.startPicking): the tap is the answer. Registered
+		// first (before the map loads, so an early tap counts too) and before the
+		// route-choice handler, which checks defaultPrevented, so it wins.
+		map.on('click', (e) => {
+			const pick = mapView.pick;
+			if (!pick) return;
+			e.preventDefault(); // so the route-choice handler below leaves this tap alone
+			mapView.stopPicking();
+			pick.onPick([e.lngLat.lng, e.lngLat.lat]);
+		});
+
 		// Add MapLibre's default navigation controls (hidden — we have our own)
 		// but keep the attribution control visible (required by PMTiles/OSM licence)
 		map.on('load', () => {
@@ -179,6 +190,7 @@
 				paint: { 'line-color': '#000000', 'line-width': 24, 'line-opacity': 0 }
 			});
 			map.on('click', 'route-alt-hit', (e) => {
+				if (e.defaultPrevented) return;
 				const i = e.features?.[0]?.properties?.index;
 				if (typeof i === 'number') onAlternativeSelect?.(i);
 			});
@@ -670,8 +682,17 @@
 	}
 </script>
 
-<div class="map" class:map-far={zoomedOut}>
+<div class="map" class:map-far={zoomedOut} class:picking={mapView.pick}>
 	<div id="map-container" class="canvas"></div>
+
+	{#if mapView.pick}
+		<!-- choosing a spot by hand: say what a tap will do, and how to back out -->
+		<div class="pick-hint" role="status">
+			<Crosshair size={18} />
+			<span>{mapView.pick.prompt}</span>
+			<button type="button" onclick={() => mapView.stopPicking()}>Cancel</button>
+		</div>
+	{/if}
 
 	<!-- Legacy SVG overlay (still rendered but visually behind the map container) -->
 	{#if overlay}
@@ -824,6 +845,39 @@
 		pointer-events: none;
 	}
 	/* why there's no "you are here" marker, top-left so it clears the compass */
+	.picking :global(.maplibregl-canvas) {
+		cursor: crosshair;
+	}
+	.pick-hint {
+		position: absolute;
+		top: var(--sp-3);
+		left: var(--sp-3);
+		right: var(--sp-3);
+		z-index: 26;
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+		padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+		border-radius: var(--radius);
+		background: var(--text);
+		color: var(--surface);
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		box-shadow: var(--shadow);
+	}
+	.pick-hint span {
+		flex: 1;
+	}
+	.pick-hint button {
+		min-height: 36px;
+		padding: 0 var(--sp-3);
+		border: none;
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font-weight: 700;
+		cursor: pointer;
+	}
 	.gps-hint {
 		position: absolute;
 		top: var(--sp-3);

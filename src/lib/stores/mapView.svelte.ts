@@ -30,6 +30,23 @@ class MapViewStore {
 	 */
 	fitToken = $state(0);
 
+	// ── Picking a spot by tapping the map ───────────────────────────────────
+	/**
+	 * While set, the next tap on the map picks a spot: the map shows `pickPrompt`,
+	 * calls `onPick` with where you tapped, and stops picking. Used to choose a
+	 * start by hand (Navigate, the route planner).
+	 */
+	pick = $state<{ prompt: string; onPick: (at: LngLat) => void } | null>(null);
+
+	/** Ask for the next map tap. */
+	startPicking(prompt: string, onPick: (at: LngLat) => void) {
+		this.pick = { prompt, onPick };
+	}
+
+	stopPicking() {
+		this.pick = null;
+	}
+
 	/** Set a new route and ask the map to fit its viewport to it. */
 	setRoute(route: Route, fit = true) {
 		this.route = route;
@@ -150,6 +167,7 @@ class MapViewStore {
 	focusHazardId = $state<string | null>(null);
 
 	clear() {
+		this.pick = null;
 		this.focusHazardId = null;
 		this.browse = [];
 		this.browseSelected = null;

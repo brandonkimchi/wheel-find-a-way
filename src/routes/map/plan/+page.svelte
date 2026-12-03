@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onDestroy } from 'svelte';
-	import { ChevronLeft, Plus, Trash2 } from '@lucide/svelte';
+	import { ChevronLeft, Crosshair, LocateFixed, Plus, Trash2 } from '@lucide/svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
@@ -11,6 +11,7 @@
 	import { fetchRoute, routingError } from '#lib/services/routing.ts';
 	import { searchPlaces } from '#lib/services/search.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { location } from '#lib/stores/location.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import type { Place, Route } from '#lib/types.ts';
@@ -121,6 +122,15 @@
 		if (next !== -1) editing = next;
 	}
 
+	/** Fill stop `i` with a spot tapped on the map. */
+	function pickOnMap(i: number) {
+		const which = i === 0 ? 'start' : `stop ${letter(i)}`;
+		mapView.startPicking(`Tap the map to set your ${which}`, (coord) => {
+			editing = i;
+			pick({ name: i === 0 ? 'Pinned start' : `Pinned spot ${letter(i)}`, coord });
+		});
+	}
+
 	function addStop() {
 		if (stops.length >= MAX_STOPS) return toast.show(`Up to ${MAX_STOPS} stops`);
 		stops.push(null);
@@ -210,6 +220,19 @@
 					<Trash2 size={20} />
 				</button>
 			</li>
+			{#if stop === null && editing === i && !query.trim()}
+				<!-- no typing needed: where you are, or a spot tapped on the map -->
+				<li class="quick">
+					{#if i === 0}
+						<button type="button" onclick={() => pick(location.bestPlace)}>
+							<LocateFixed size={16} /> My location
+						</button>
+					{/if}
+					<button type="button" onclick={() => pickOnMap(i)}>
+						<Crosshair size={16} /> Pick on map
+					</button>
+				</li>
+			{/if}
 			{#if stop === null && editing === i && (results.length || searching)}
 				<li class="results">
 					{#if searching && !results.length}
@@ -303,6 +326,26 @@
 		border-radius: 999px;
 		font: inherit;
 		font-size: var(--fs-sm);
+	}
+	.quick {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--sp-2);
+		margin: 0 0 var(--sp-2) 44px;
+	}
+	.quick button {
+		min-height: 36px;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 0 var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		cursor: pointer;
 	}
 	.results {
 		margin: 0 0 var(--sp-2) 44px;
