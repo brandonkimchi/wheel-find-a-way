@@ -1,10 +1,11 @@
 <script lang="ts">
-	// 2C. Map View (Ride & Record) — press to start, live timer + distance, stop to save.
+	// 2C. Map View (Ride & Record) — press to start, live timer + distance, pause for
+	// a break, stop to save.
 	// The recording itself lives in the shared `ride` store, so it keeps running
 	// while you plan a route or navigate; this screen is its controls.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { ChevronLeft } from '@lucide/svelte';
+	import { ChevronLeft, Pause, Play } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import { mockRoute } from '#lib/mocks/mockRoute.ts';
@@ -45,11 +46,34 @@
 <Panel handle={false}>
 	<div class="controls">
 		{#if ride.recording}
-			<span class="stat" aria-label="Elapsed time">{ride.clock}</span>
-			<button class="rec stop" type="button" aria-label="Stop recording" onclick={stop}>
-				<span class="square"></span>
-			</button>
-			<span class="stat right" aria-label="Distance">{(ride.metres / 1000).toFixed(1)} km</span>
+			<span class="stat" class:on-hold={ride.paused} aria-label="Elapsed time">{ride.clock}</span>
+			<div class="buttons">
+				<button
+					class="pause"
+					class:resume={ride.paused}
+					type="button"
+					aria-label={ride.paused ? 'Resume recording' : 'Pause recording'}
+					onclick={() => (ride.paused ? ride.resume() : ride.pause())}
+				>
+					{#if ride.paused}
+						<Play size={22} fill="currentColor" />
+					{:else}
+						<Pause size={22} fill="currentColor" />
+					{/if}
+				</button>
+				<button
+					class="rec stop"
+					class:still={ride.paused}
+					type="button"
+					aria-label="Stop recording and save"
+					onclick={stop}
+				>
+					<span class="square"></span>
+				</button>
+			</div>
+			<span class="stat right" class:on-hold={ride.paused} aria-label="Distance">
+				{(ride.metres / 1000).toFixed(1)} km
+			</span>
 		{:else}
 			<button class="back" type="button" onclick={() => goto(resolve('/map'))}>
 				<ChevronLeft size={28} strokeWidth={2.6} />
@@ -61,7 +85,9 @@
 			<span class="hint">Tap to record</span>
 		{/if}
 	</div>
-	{#if isDemo}
+	{#if ride.paused}
+		<p class="demo" role="status">Paused — time and distance are on hold. Tap play to carry on.</p>
+	{:else if isDemo}
 		<p class="demo">No GPS here — showing a demo ride</p>
 	{:else if ride.recording}
 		<p class="demo">Recording keeps going while you navigate — stop here or on arrival</p>
@@ -81,9 +107,39 @@
 		font-weight: 800;
 		font-variant-numeric: tabular-nums;
 	}
+	/* paused: the numbers have stopped, so they go grey */
+	.stat.on-hold {
+		color: var(--text-muted);
+	}
 	.right,
 	.hint {
 		justify-self: end;
+	}
+	.buttons {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-3);
+	}
+	/* Pause sits beside Stop, smaller so Stop stays the main button; it turns
+	   into a filled Resume button while paused */
+	.pause {
+		width: var(--tap);
+		height: var(--tap);
+		display: grid;
+		place-items: center;
+		border: 2.5px solid var(--text);
+		border-radius: 50%;
+		background: var(--surface);
+		color: var(--text);
+		cursor: pointer;
+	}
+	.pause:active {
+		transform: scale(0.95);
+	}
+	.pause.resume {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
 	}
 	.hint {
 		color: var(--text-muted);
@@ -128,6 +184,9 @@
 	}
 	.stop {
 		animation: pulse 1.6s ease-in-out infinite;
+	}
+	.stop.still {
+		animation: none;
 	}
 	@keyframes pulse {
 		50% {

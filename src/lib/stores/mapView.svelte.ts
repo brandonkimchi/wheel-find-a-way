@@ -1,4 +1,11 @@
-import type { BikeParking, Route } from '#lib/types.ts';
+import type { BikeParking, LngLat, Route } from '#lib/types.ts';
+
+/** A route in the Follow Route list, as the map needs it: a pin where it starts. */
+export interface BrowseRoute {
+	id: string;
+	name: string;
+	start: LngLat;
+}
 
 /**
  * Shared map-view settings.
@@ -98,6 +105,29 @@ class MapViewStore {
 		this.alternativeIndex = 0;
 	}
 
+	/**
+	 * Mark where the route on the map starts and ends ("Start" / "End" markers).
+	 * On for screens where you're looking at someone's route to decide whether to
+	 * ride it (Follow Route, route details); off in Navigate, where the start is
+	 * you and the end is the place you searched for.
+	 */
+	showEnds = $state(false);
+
+	// ── Follow Route: the listed routes on the map ───────────────────────────
+	/** Routes in the Follow Route list; the map puts a pin where each one starts. */
+	browse = $state<BrowseRoute[]>([]);
+	/** The listed route picked (by its pin or its card), or null. */
+	browseSelected = $state<string | null>(null);
+	/** Bumped when the map should zoom to show every pin in `browse`. */
+	browseFitToken = $state(0);
+
+	/** Show these routes' start pins; `fit` zooms the map out to show them all. */
+	setBrowse(routes: BrowseRoute[], fit = true) {
+		this.browse = routes;
+		if (!routes.some((r) => r.id === this.browseSelected)) this.browseSelected = null;
+		if (fit) this.browseFitToken++;
+	}
+
 	/** Bike-parking spots to drop as markers. */
 	parking = $state<BikeParking[]>([]);
 
@@ -113,7 +143,17 @@ class MapViewStore {
 	panelFraction = $state(0.55);
 
 	/** Clear everything the Navigate flow put on the map. */
+	/**
+	 * The hazard report a card is asking about right now (reroute? still there?),
+	 * so the map can make that pin stand out. Null when no card is open.
+	 */
+	focusHazardId = $state<string | null>(null);
+
 	clear() {
+		this.focusHazardId = null;
+		this.browse = [];
+		this.browseSelected = null;
+		this.showEnds = false;
 		this.route = null;
 		this.alternatives = [];
 		this.alternativeIndex = 0;

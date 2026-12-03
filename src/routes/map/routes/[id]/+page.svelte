@@ -8,12 +8,15 @@
 		Bike,
 		Bookmark,
 		ChevronLeft,
+		Globe,
+		Lock,
 		MapPin,
 		MessageSquare,
 		Pencil,
 		Share,
 		Star,
-		Trash2
+		Trash2,
+		Users
 	} from '@lucide/svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import Button from '#lib/components/Button.svelte';
@@ -26,10 +29,12 @@
 		DESCRIPTION_MAX,
 		getRoute,
 		NAME_MAX,
-		setPublic,
+		setVisibility,
 		toMapRoute,
 		updateRouteDetails,
-		type SavedRoute
+		VISIBILITY,
+		type SavedRoute,
+		type Visibility
 	} from '#lib/services/routes.ts';
 	import { shareRoute } from '#lib/services/share.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
@@ -60,6 +65,8 @@
 		getRoute(id)
 			.then((r) => {
 				route = r;
+				// someone's route, being looked over: mark where it starts and ends
+				mapView.showEnds = true;
 				mapView.setRoute(toMapRoute(r), true);
 			})
 			.catch((e) => {
@@ -108,12 +115,21 @@
 
 	const saved = $derived(route ? bookmarks.has(route.id) : false);
 
-	const togglePublic = () =>
+	const SHARED_MESSAGE: Record<Visibility, string> = {
+		private: 'Only you can see this route now',
+		followers: 'Shared with your followers',
+		public: 'Shared to the community feed'
+	};
+
+	const changeVisibility = (visibility: Visibility) => {
+		if (!route || route.visibility === visibility) return;
 		run(async () => {
-			await setPublic(route!.id, !route!.is_public);
-			route!.is_public = !route!.is_public;
-			toast.show(route!.is_public ? 'Shared to the community feed' : 'Removed from the feed');
+			await setVisibility(route!.id, visibility);
+			route!.visibility = visibility;
+			route!.is_public = visibility === 'public';
+			toast.show(SHARED_MESSAGE[visibility]);
 		}, 'Could not update sharing');
+	};
 
 	/** Hand the route to the Navigate screen, which can start turn-by-turn. */
 	function openInMap() {
@@ -188,15 +204,31 @@
 			</a>
 			<span class="spacer"></span>
 			{#if mine}
-				<label class="share-toggle">
-					<input
-						type="checkbox"
-						checked={route.is_public}
-						disabled={busy}
-						onchange={togglePublic}
-					/>
-					Share to community
-				</label>
+				<fieldset class="audience" disabled={busy}>
+					<legend>Who can see this route</legend>
+					<div class="audience-options">
+						{#each VISIBILITY as v (v.value)}
+							<label class:on={route.visibility === v.value}>
+								<input
+									type="radio"
+									name="visibility"
+									value={v.value}
+									checked={route.visibility === v.value}
+									onchange={() => changeVisibility(v.value)}
+								/>
+								{#if v.value === 'private'}<Lock size={15} />{:else if v.value === 'followers'}<Users
+										size={15}
+									/>{:else}<Globe size={15} />{/if}
+								{v.label}
+							</label>
+						{/each}
+					</div>
+					<p class="audience-hint">
+						{VISIBILITY.find((v) => v.value === route!.visibility)?.hint}
+					</p>
+				</fieldset>
+			{:else if route.visibility === 'followers'}
+				<span class="audience-badge"><Users size={14} /> Shared with followers</span>
 			{/if}
 			<button
 				type="button"
@@ -323,19 +355,75 @@
 	.spacer {
 		flex: 1;
 	}
-	/* own line under the buttons, so the row doesn't get crowded */
-	.share-toggle {
+	/* own lines under the buttons, so the row doesn't get crowded */
+	.audience,
+	.audience-badge {
 		order: 10;
 		flex-basis: 100%;
+	}
+	.audience {
+		margin: var(--sp-1) 0 0;
+		padding: 0;
+		border: none;
+		min-width: 0;
+	}
+	.audience legend {
+		margin-bottom: var(--sp-2);
+		padding: 0;
+		font-size: var(--fs-sm);
+		font-weight: 700;
+	}
+	/* segmented control: Only me | Followers | Community */
+	.audience-options {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		border: 1.5px solid var(--border-strong);
+		border-radius: 999px;
+		overflow: hidden;
+	}
+	.audience-options label {
 		display: flex;
 		align-items: center;
-		gap: var(--sp-2);
-		font-weight: 600;
+		justify-content: center;
+		gap: 4px;
+		min-height: 40px;
+		padding: 0 var(--sp-1);
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		cursor: pointer;
+		white-space: nowrap;
 	}
-	.share-toggle input {
-		width: 20px;
-		height: 20px;
-		accent-color: var(--accent);
+	.audience-options label + label {
+		border-left: 1.5px solid var(--border-strong);
+	}
+	.audience-options label.on {
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	.audience-options input {
+		position: absolute;
+		opacity: 0;
+		pointer-events: none;
+	}
+	.audience-options label:has(input:focus-visible) {
+		outline: 2px solid var(--accent);
+		outline-offset: -4px;
+	}
+	.audience:disabled .audience-options {
+		opacity: 0.6;
+	}
+	.audience-hint {
+		margin: var(--sp-1) 0 0;
+		color: var(--text-muted);
+		font-size: var(--fs-xs);
+	}
+	.audience-badge {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+		font-weight: 600;
 	}
 	.pill {
 		height: 40px;

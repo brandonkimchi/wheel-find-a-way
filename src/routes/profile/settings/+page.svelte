@@ -11,13 +11,12 @@
 		setUsername,
 		USERNAME_RULE
 	} from '#lib/services/account.ts';
+	import { isJpgOrPng, PHOTO_ACCEPT, PHOTO_TYPE_MESSAGE } from '#lib/photos.ts';
 	import { clearRecentPlaces } from '#lib/services/places.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
 
-	/** Dev builds get a Developer section with the "Simulate ride" switch. */
-	const DEV = import.meta.env.DEV;
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
 
@@ -45,6 +44,7 @@
 		const file = e.currentTarget.files?.[0];
 		e.currentTarget.value = ''; // so picking the same file again still triggers
 		if (!file) return;
+		if (!isJpgOrPng(file)) return toast.show(PHOTO_TYPE_MESSAGE, 3000);
 		photoBusy = true;
 		try {
 			await setAvatar(file);
@@ -93,7 +93,7 @@
 		navSettings.save();
 	}
 
-	/** Dev: on → the map layout parks the rider at SUTD; off → back to real GPS. */
+	/** On → the map layout parks the rider at SUTD; off → back to real GPS. */
 	function setSimulate(on: boolean) {
 		navSettings.simulate = on;
 		navSettings.save();
@@ -171,7 +171,7 @@
 						bind:this={fileInput}
 						class="visually-hidden"
 						type="file"
-						accept="image/*"
+						accept={PHOTO_ACCEPT}
 						tabindex="-1"
 						aria-hidden="true"
 						onchange={pickPhoto}
@@ -233,23 +233,24 @@
 				</label>
 			</section>
 
-			{#if DEV && navSettings.devUnlocked}
-				<section class="dev">
-					<h3>Developer <span class="tag">dev build only</span></h3>
-					<label class="setting">
-						<span>
-							Simulate ride
-							<small>Start at SUTD and replay routes as fake GPS, for demos and recordings</small>
-						</span>
-						<input
-							type="checkbox"
-							role="switch"
-							checked={navSettings.simulate}
-							onchange={(e) => setSimulate(e.currentTarget.checked)}
-						/>
-					</label>
-				</section>
-			{/if}
+			<section class="demo">
+				<h3>Demo</h3>
+				<label class="setting">
+					<span>
+						Simulate ride
+						<small>
+							Start at SUTD and play each route as a pretend ride, without GPS. For demos and
+							presentations. Turn it off before a real ride.
+						</small>
+					</span>
+					<input
+						type="checkbox"
+						role="switch"
+						checked={navSettings.simulate}
+						onchange={(e) => setSimulate(e.currentTarget.checked)}
+					/>
+				</label>
+			</section>
 
 			<section>
 				<h3>Account</h3>
@@ -379,19 +380,9 @@
 	.setting + .setting {
 		border-top: 1px solid var(--border);
 	}
-	/* Developer section: orange edge so nobody mistakes it for a real setting */
-	section.dev {
+	/* Demo section: orange edge so it isn't mistaken for an everyday setting */
+	section.demo {
 		border-left: 4px solid var(--warn);
-	}
-	.tag {
-		display: inline-block;
-		margin-left: var(--sp-1);
-		padding: 0 6px;
-		border-radius: 999px;
-		background: var(--warn);
-		color: #fff;
-		font-size: var(--fs-xs);
-		font-weight: 800;
 	}
 	.setting small {
 		display: block;

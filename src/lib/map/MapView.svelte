@@ -26,18 +26,22 @@
 	import { Compass, Navigation, TriangleAlert } from '@lucide/svelte';
 	import HazardCard from './HazardCard.svelte';
 	import ReportSheet from './ReportSheet.svelte';
-	import { buildBasemapLayers } from './mapStyles.ts';
+	import { basemapStyle, PMTILES_URL } from './basemap.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { kindLabel, type Hazard } from '#lib/services/hazards.ts';
+	import { hazardsOnRoute } from '#lib/services/hazards.ts';
 	import type { BikeParking, Route } from '#lib/types.ts';
 	import { createParkingMarker } from './bikeMarker.ts';
+	import { createHazardMarker, type HazardMarker } from './hazardMarker.ts';
+	import { createEndMarker, createRouteMarker, type RouteMarker } from './routeMarker.ts';
 	import { createNavMarkerElement } from './userMarker.ts';
 	import { distanceToLine, nearestIndex } from '#lib/geo.ts';
 	import './bikeMarker.css';
+	import './hazardMarker.css';
+	import './routeMarker.css';
 
 	// Provide Vite's bundled worker URL to MapLibre
 	setWorkerUrl(maplibreglWorker);
@@ -115,9 +119,6 @@
 	const NAV_PITCH = 55;
 	const NAV_ZOOM = 17.5;
 
-	const PMTILES_URL =
-		import.meta.env.VITE_PMTILES_URL ?? 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles';
-
 	// Ask for GPS on mount so the browser permission prompt appears immediately.
 	// If the user denies, location.error will be set and the marker stays hidden.
 	location.startGps();
@@ -145,18 +146,7 @@
 				[104.1, 1.5]
 			],
 			attributionControl: { compact: false },
-			style: {
-				version: 8,
-				glyphs: 'https://fonts.openmaptiles.org/{fontstack}/{range}.pbf',
-				sources: {
-					basemap: {
-						type: 'vector',
-						url: `pmtiles://${PMTILES_URL}`,
-						attribution: '© OpenStreetMap contributors'
-					}
-				},
-				layers: buildBasemapLayers()
-			}
+			style: basemapStyle()
 		});
 
 		// Add MapLibre's default navigation controls (hidden — we have our own)
@@ -261,6 +251,11 @@
 		// Keep hazards current as the view moves; the store skips reloads while the
 		// view stays inside the last box it fetched, so this is cheap during a ride.
 		map.on('moveend', loadHazards);
+
+		// Zoomed out, hazard pins drop their labels (see hazardMarker.css).
+		const checkZoom = () => (zoomedOut = !!map && map.getZoom() < HAZARD_LABEL_ZOOM);
+		map.on('zoom', checkZoom);
+		checkZoom();
 
 		map.on('error', (e: ErrorEvent) => {
 			console.error('MapLibre error:', e);
@@ -422,6 +417,62 @@
 		}
 	});
 
+	// ── Follow Route: a pin where each listed route starts ────────────────
+	let routeMarkers: RouteMarker[] = [];
+	$effect(() => {
+		if (!mapReady || !map) return;
+		for (const m of routeMarkers) m.remove();
+		routeMarkers = [];
+		for (const r of mapView.browse) {
+			// the picked route gets the green Start marker below instead of its pin
+			if (mapView.showEnds && r.id === mapView.browseSelected) continue;
+			const m = createRouteMarker({
+				name: r.name,
+				at: r.start,
+				selected: r.id === mapView.browseSelected,
+				onSelect: () => (mapView.browseSelected = r.id)
+			});
+			m.marker.addTo(map);
+			routeMarkers.push(m);
+		}
+	});
+
+	// "Start" and "End" markers on the route shown, on the screens that ask for them.
+	let endMarkers: RouteMarker[] = [];
+	$effect(() => {
+		if (!mapReady || !map) return;
+		for (const m of endMarkers) m.remove();
+		endMarkers = [];
+		const line = mapView.showEnds ? (route?.coordinates ?? []) : [];
+		if (line.length < 2) return;
+		// End first, so Start sits on top where the two meet (a loop)
+		for (const m of [
+			createEndMarker('end', line[line.length - 1]),
+			createEndMarker('start', line[0])
+		]) {
+			m.marker.addTo(map);
+			endMarkers.push(m);
+		}
+	});
+
+	// Zoom out to show every listed route's start, when the list asks for it.
+	let lastBrowseFit = 0;
+	$effect(() => {
+		const token = mapView.browseFitToken;
+		const list = mapView.browse;
+		if (!mapReady || !map || token === lastBrowseFit || list.length === 0) return;
+		lastBrowseFit = token;
+		const bounds = list.reduce(
+			(b, r) => b.extend(r.start),
+			new LngLatBounds(list[0].start, list[0].start)
+		);
+		map.fitBounds(bounds, {
+			padding: { top: 60, bottom: 260, left: 40, right: 40 },
+			maxZoom: 15,
+			duration: 700
+		});
+	});
+
 	// ── Routes on offer: grey lines + numbered pins ──────────────────────
 	let altMarkers: Marker[] = [];
 	$effect(() => {
@@ -509,31 +560,30 @@
 		if (mapReady && auth.user) loadHazards();
 	});
 
-	/** the hazard pin you tapped: its card shows the photo and details */
-	let viewingHazard = $state<Hazard | null>(null);
+	/** below this zoom, hazard pins hide their labels (unless they're on the route) */
+	const HAZARD_LABEL_ZOOM = 13;
+	let zoomedOut = $state(false);
 
-	let hazardMarkers: Marker[] = [];
+	// One coloured pin per report; the ones on the route shown are bigger and pulse.
+	let hazardMarkers: HazardMarker[] = [];
 	$effect(() => {
 		if (!mapReady || !map) return;
 		for (const m of hazardMarkers) m.remove();
 		hazardMarkers = [];
+		// same distance as the red stretches below, so pin and line always agree
+		const onRoute = new Set(
+			hazardsOnRoute(route?.coordinates ?? [], hazards.list, HAZARD_ON_ROUTE_M).map((h) => h.id)
+		);
 		for (const h of hazards.list) {
-			const el = document.createElement('button');
-			el.type = 'button';
-			el.className = 'hazard-pin';
-			const label = h.kind === 'hazard' ? 'Hazard Reported' : kindLabel(h.kind);
-			el.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span></span>`;
-			el.querySelector('span')!.textContent = label;
-			el.setAttribute('aria-label', `${label}, show details`);
-			el.addEventListener('click', (e) => {
-				e.stopPropagation();
-				viewingHazard = h;
+			const m = createHazardMarker({
+				hazard: h,
+				onRoute: onRoute.has(h.id),
+				focus: h.id === mapView.focusHazardId,
+				// the card (photo and details) is drawn below, from hazards.viewing
+				onSelect: () => (hazards.viewing = h)
 			});
-			hazardMarkers.push(
-				new Marker({ element: el, anchor: 'left', offset: [6, 0] })
-					.setLngLat([h.lng, h.lat])
-					.addTo(map)
-			);
+			m.marker.addTo(map);
+			hazardMarkers.push(m);
 		}
 	});
 
@@ -593,6 +643,10 @@
 		altMarkers = [];
 		for (const m of hazardMarkers) m.remove();
 		hazardMarkers = [];
+		for (const m of routeMarkers) m.remove();
+		routeMarkers = [];
+		for (const m of endMarkers) m.remove();
+		endMarkers = [];
 		if (coneRaf != null) cancelAnimationFrame(coneRaf);
 		map?.remove();
 		map = null;
@@ -616,7 +670,7 @@
 	}
 </script>
 
-<div class="map">
+<div class="map" class:map-far={zoomedOut}>
 	<div id="map-container" class="canvas"></div>
 
 	<!-- Legacy SVG overlay (still rendered but visually behind the map container) -->
@@ -665,31 +719,13 @@
 		at={() => location.position ?? (map ? map.getCenter().toArray() : null)}
 	/>
 
-	{#if viewingHazard}
-		<HazardCard hazard={viewingHazard} onclose={() => (viewingHazard = null)} />
+	{#if hazards.viewing}
+		<HazardCard hazard={hazards.viewing} onclose={() => (hazards.viewing = null)} />
 	{/if}
 </div>
 
 <style>
 	/* numbered pin on each offered route (Route Selection) */
-	/* "⚠ Hazard Reported" label next to each report */
-	:global(.hazard-pin) {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		padding: 3px 8px;
-		border: 1.5px solid #1c2420;
-		border-radius: 999px;
-		background: #ffffff;
-		color: #1c2420;
-		font: 700 11px/1.2 var(--font);
-		white-space: nowrap;
-		box-shadow: 0 2px 6px rgb(0 0 0 / 0.2);
-		cursor: pointer;
-	}
-	:global(.hazard-pin svg) {
-		color: #e0403a;
-	}
 	:global(.alt-pin) {
 		width: 30px;
 		height: 30px;

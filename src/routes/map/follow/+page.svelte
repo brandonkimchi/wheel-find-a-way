@@ -2,6 +2,10 @@
 	// 2B. Map View (Follow Route) — pick a route to ride from the community,
 	// your recorded rides, or the routes you saved. Tapping one opens it
 	// (route details → "Open route in map" → Start).
+	// The map above the list shows a pin where each listed route starts. Tapping a
+	// pin, or a card's "show on map" button, draws that route and highlights its
+	// card, so you can see where a route goes before opening it.
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, Search } from '@lucide/svelte';
@@ -10,10 +14,17 @@
 	import PillTabs from '#lib/components/PillTabs.svelte';
 	import RouteCard from '#lib/components/RouteCard.svelte';
 	import { distance } from '#lib/geo.ts';
-	import { listBookmarked, listFeed, listMine, type SavedRoute } from '#lib/services/routes.ts';
+	import {
+		listBookmarked,
+		listFeed,
+		listMine,
+		toMapRoute,
+		type SavedRoute
+	} from '#lib/services/routes.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { bookmarks } from '#lib/stores/bookmarks.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
+	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
 
 	type Tab = 'community' | 'recorded' | 'saved';
@@ -77,6 +88,49 @@
 		}
 		return list;
 	});
+
+	// ── The list on the map ──────────────────────────────────────────────────
+	// the route you pick is drawn with Start and End markers, so its direction is clear
+	mapView.showEnds = true;
+	const pins = (list: SavedRoute[]) =>
+		list
+			.filter((r) => r.coordinates.length > 1)
+			.map((r) => ({ id: r.id, name: r.name, start: r.coordinates[0] }));
+
+	// A pin for every route listed. Zoom to show them all when a tab's routes
+	// arrive; while typing in the search box the pins just follow the list.
+	let fitted: SavedRoute[] | null = null;
+	$effect(() => {
+		const list = shown;
+		const fresh = routes !== fitted;
+		fitted = routes;
+		// untrack: re-run for a new list only, not for what setBrowse itself reads
+		untrack(() => mapView.setBrowse(pins(list), fresh));
+	});
+
+	// Picked a route (its pin, or "show on map" on its card): draw its line, and
+	// bring its card into view. Nothing picked: no line.
+	$effect(() => {
+		const id = mapView.browseSelected;
+		const picked = id ? (routes ?? []).find((r) => r.id === id) : null;
+		if (!picked) {
+			mapView.route = null;
+			return;
+		}
+		mapView.setRoute(toMapRoute(picked), true);
+		tick().then(() =>
+			document
+				.querySelector(`[data-route="${picked.id}"]`)
+				?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+		);
+	});
+
+	/** "Show on map" on a card: pick it, or put it back if it's already picked. */
+	function show(id: string) {
+		mapView.browseSelected = mapView.browseSelected === id ? null : id;
+	}
+
+	onDestroy(() => mapView.clear());
 </script>
 
 <Panel>
@@ -107,7 +161,11 @@
 		{:else}
 			<div class="list">
 				{#each shown as route (route.id)}
-					<RouteCard {route} />
+					<RouteCard
+						{route}
+						selected={mapView.browseSelected === route.id}
+						onshow={() => show(route.id)}
+					/>
 				{/each}
 			</div>
 		{/if}
