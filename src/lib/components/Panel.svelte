@@ -21,21 +21,37 @@
 	 */
 	let {
 		children,
-		handle = true
+		handle = true,
+		collapsedHeight = 0.12
 	}: {
 		children: Snippet;
 		handle?: boolean;
+		/**
+		 * Height of the 'collapsed' state as a fraction of the map area. Navigate makes
+		 * it a little taller while riding, so the slim arrival/End bar fits in it.
+		 */
+		collapsedHeight?: number;
 	} = $props();
 
 	// Snap heights as a fraction of the panel's container (the map area).
-	const SNAP: Record<SnapState, number> = {
-		collapsed: 0.12,
+	const SNAP: Record<SnapState, number> = $derived({
+		collapsed: collapsedHeight,
 		default: 0.55,
 		full: 0.94
-	};
+	});
 	const ORDER: SnapState[] = ['collapsed', 'default', 'full'];
 
 	let snap = $state<SnapState>('default');
+
+	// A page asking for a height (mapView.requestPanel). Only requests made after this
+	// panel appeared count, so one left over from another screen isn't replayed.
+	let seenRequest = mapView.panelRequest?.n ?? 0;
+	$effect(() => {
+		const r = mapView.panelRequest;
+		if (!handle || !r || r.n <= seenRequest) return;
+		seenRequest = r.n;
+		snap = r.snap;
+	});
 	let section = $state<HTMLElement | null>(null);
 	let body = $state<HTMLElement | null>(null);
 
