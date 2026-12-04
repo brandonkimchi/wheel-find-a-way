@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
+	import { toast } from '#lib/stores/toast.svelte.ts';
 
 	type SnapState = 'collapsed' | 'default' | 'full';
 
@@ -97,13 +98,18 @@
 			if (!container.clientHeight) return;
 			mapView.panelSnap = 'default';
 			mapView.panelFraction = el.offsetHeight / container.clientHeight;
+			// and keep toasts above the bar instead of on top of its buttons
+			toast.lift = el.offsetHeight;
 		};
 		update();
 		// re-measure when the bar changes size (e.g. the "No GPS here" note appears)
 		const ro = new ResizeObserver(update);
 		ro.observe(el);
 		ro.observe(container);
-		return () => ro.disconnect();
+		return () => {
+			ro.disconnect();
+			toast.lift = 0;
+		};
 	});
 
 	// Live height as a fraction (0–1) of the container. Null = use the snap

@@ -5,13 +5,14 @@
 	// while you plan a route or navigate; this screen is its controls.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { ChevronLeft, Pause, Play } from '@lucide/svelte';
+	import { ChevronLeft, Pause, Play, X } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
 	import { mockRoute } from '#lib/mocks/mockRoute.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
 	import { navSettings } from '#lib/stores/navSettings.svelte.ts';
 	import { ride, saveRecording } from '#lib/stores/ride.svelte.ts';
+	import { toast } from '#lib/stores/toast.svelte.ts';
 
 	function start() {
 		location.startCompass(); // a tap: iPhones allow asking for the compass now
@@ -26,6 +27,21 @@
 		// Open the saved ride so it can be shared.
 		if (id) await goto(resolve('/map/routes/[id]', { id }));
 	}
+
+	// Cancel asks first, so a stray tap can't throw a ride away.
+	let confirmingCancel = $state(false);
+
+	function cancel() {
+		confirmingCancel = false;
+		const wasDemo = ride.discard();
+		if (wasDemo) location.startGps();
+		toast.show('Recording cancelled');
+	}
+
+	// the recording ended some other way (e.g. on arrival): drop a stale prompt
+	$effect(() => {
+		if (!ride.recording) confirmingCancel = false;
+	});
 
 	// GPS blocked or off (e.g. on a laptop, or permission denied)? Fall back to a demo
 	// ride so the screen still works. A slow first fix is not a reason: keep waiting.
@@ -45,54 +61,94 @@
 </script>
 
 <Panel handle={false}>
-	<div class="controls">
-		{#if ride.recording}
-			<span class="stat" class:on-hold={ride.paused} aria-label="Elapsed time">{ride.clock}</span>
-			<div class="buttons">
-				<button
-					class="pause"
-					class:resume={ride.paused}
-					type="button"
-					aria-label={ride.paused ? 'Resume recording' : 'Pause recording'}
-					onclick={() => (ride.paused ? ride.resume() : ride.pause())}
-				>
-					{#if ride.paused}
-						<Play size={22} fill="currentColor" />
-					{:else}
-						<Pause size={22} fill="currentColor" />
-					{/if}
-				</button>
-				<button
-					class="rec stop"
-					class:still={ride.paused}
-					type="button"
-					aria-label="Stop recording and save"
-					onclick={stop}
-				>
-					<span class="square"></span>
-				</button>
+	<!-- both views share one grid cell, so the prompt keeps the panel's height -->
+	<div class="stack">
+		<div class="view" class:covered={confirmingCancel} inert={confirmingCancel}>
+			<div class="controls">
+				{#if ride.recording}
+					<div class="stat" class:on-hold={ride.paused}>
+						<span class="value">{ride.clock}</span>
+						<span class="label">Time</span>
+					</div>
+					<button
+						class="rec stop"
+						class:still={ride.paused}
+						type="button"
+						aria-label="Stop recording and save"
+						onclick={stop}
+					>
+						<span class="square"></span>
+					</button>
+					<div class="stat right" class:on-hold={ride.paused}>
+						<span class="value">{(ride.metres / 1000).toFixed(1)} km</span>
+						<span class="label">Distance</span>
+					</div>
+				{:else}
+					<button class="back" type="button" onclick={() => goto(resolve('/map'))}>
+						<ChevronLeft size={28} strokeWidth={2.6} />
+						Back
+					</button>
+					<button class="rec" type="button" aria-label="Start recording" onclick={start}>
+						<span class="dot"></span>
+					</button>
+					<span class="hint">Tap to record</span>
+				{/if}
 			</div>
-			<span class="stat right" class:on-hold={ride.paused} aria-label="Distance">
-				{(ride.metres / 1000).toFixed(1)} km
-			</span>
-		{:else}
-			<button class="back" type="button" onclick={() => goto(resolve('/map'))}>
-				<ChevronLeft size={28} strokeWidth={2.6} />
-				Back
-			</button>
-			<button class="rec" type="button" aria-label="Start recording" onclick={start}>
-				<span class="dot"></span>
-			</button>
-			<span class="hint">Tap to record</span>
+			{#if ride.recording}
+				<div class="actions">
+					<button class="pill cancel" type="button" onclick={() => (confirmingCancel = true)}>
+						<X size={18} strokeWidth={2.6} />
+						Cancel
+					</button>
+					<button
+						class="pill pause"
+						class:resume={ride.paused}
+						type="button"
+						onclick={() => (ride.paused ? ride.resume() : ride.pause())}
+					>
+						{#if ride.paused}
+							<Play size={16} fill="currentColor" />
+							Resume
+						{:else}
+							<Pause size={16} fill="currentColor" />
+							Pause
+						{/if}
+					</button>
+				</div>
+			{/if}
+			{#if ride.paused}
+				<p class="demo" role="status">
+					Paused — route recording is on hold. Tap Resume to carry on.
+				</p>
+			{:else if isDemo}
+				<p class="demo">No GPS here — showing a demo ride</p>
+			{:else if ride.recording}
+				<p class="demo">
+					Recording keeps going while you navigate.<br />Press stop to end recording.
+				</p>
+			{/if}
+		</div>
+		{#if confirmingCancel}
+			<div
+				class="confirm"
+				role="alertdialog"
+				aria-labelledby="cancel-title"
+				aria-describedby="cancel-desc"
+			>
+				<p id="cancel-title" class="confirm-title">Cancel this recording?</p>
+				<p id="cancel-desc" class="confirm-desc">
+					<span class="confirm-stats">{ride.clock} · {(ride.metres / 1000).toFixed(1)} km</span>
+					This ride will be discarded and won't be saved.
+				</p>
+				<div class="confirm-actions">
+					<button class="pill" type="button" onclick={() => (confirmingCancel = false)}>
+						Keep recording
+					</button>
+					<button class="pill discard" type="button" onclick={cancel}>Yes, cancel</button>
+				</div>
+			</div>
 		{/if}
 	</div>
-	{#if ride.paused}
-		<p class="demo" role="status">Paused — time and distance are on hold. Tap play to carry on.</p>
-	{:else if isDemo}
-		<p class="demo">No GPS here — showing a demo ride</p>
-	{:else if ride.recording}
-		<p class="demo">Recording keeps going while you navigate — stop here or on arrival</p>
-	{/if}
 </Panel>
 
 <style>
@@ -104,39 +160,62 @@
 		padding-top: var(--sp-3);
 	}
 	.stat {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.value {
 		font-size: var(--fs-lg);
 		font-weight: 800;
 		font-variant-numeric: tabular-nums;
+		line-height: 1.1;
+	}
+	.label {
+		color: var(--text-muted);
+		font-size: var(--fs-xs);
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
 	}
 	/* paused: the numbers have stopped, so they go grey */
-	.stat.on-hold {
+	.stat.on-hold .value {
 		color: var(--text-muted);
 	}
-	.right,
+	.right {
+		align-items: flex-end;
+		text-align: right;
+	}
 	.hint {
 		justify-self: end;
 	}
-	.buttons {
+	/* Cancel and Pause share a row under Stop, so Stop stays centred and the main button */
+	.actions {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--sp-3);
+		margin-top: var(--sp-3);
+	}
+	.pill {
 		display: flex;
 		align-items: center;
-		gap: var(--sp-3);
-	}
-	/* Pause sits beside Stop, smaller so Stop stays the main button; it turns
-	   into a filled Resume button while paused */
-	.pause {
-		width: var(--tap);
-		height: var(--tap);
-		display: grid;
-		place-items: center;
-		border: 2.5px solid var(--text);
-		border-radius: 50%;
+		justify-content: center;
+		gap: var(--sp-2);
+		min-height: var(--tap);
+		border: 1.5px solid var(--border);
+		border-radius: 999px;
 		background: var(--surface);
 		color: var(--text);
+		font-size: var(--fs-sm);
+		font-weight: 700;
 		cursor: pointer;
 	}
-	.pause:active {
-		transform: scale(0.95);
+	.pill:active {
+		transform: scale(0.97);
 	}
+	.cancel {
+		color: var(--danger);
+	}
+	/* paused: Resume becomes the obvious next tap */
 	.pause.resume {
 		border-color: var(--accent);
 		background: var(--accent);
@@ -193,6 +272,52 @@
 		50% {
 			box-shadow: 0 0 0 8px rgb(224 64 58 / 0.18);
 		}
+	}
+	.stack {
+		display: grid;
+	}
+	.stack > * {
+		grid-area: 1 / 1;
+	}
+	.view.covered {
+		visibility: hidden;
+	}
+	.confirm {
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		gap: var(--sp-3);
+		padding-top: var(--sp-3);
+		text-align: center;
+	}
+	.confirm-title {
+		margin: 0;
+		font-size: var(--fs-lg);
+		font-weight: 800;
+	}
+	.confirm-desc {
+		margin: 0;
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+	}
+	.confirm-stats {
+		display: block;
+		margin-bottom: var(--sp-1);
+		color: var(--text);
+		font-size: var(--fs-md);
+		font-weight: 800;
+		font-variant-numeric: tabular-nums;
+	}
+	/* same pill shape and grid as the Cancel / Pause row */
+	.confirm-actions {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--sp-3);
+	}
+	.pill.discard {
+		border-color: var(--danger);
+		background: var(--danger);
+		color: #fff;
 	}
 	.demo {
 		margin: var(--sp-2) 0 0;

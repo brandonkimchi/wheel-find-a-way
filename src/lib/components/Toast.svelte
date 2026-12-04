@@ -3,7 +3,11 @@
 </script>
 
 {#if toast.message}
-	<div class="toast" role="status">
+	<div
+		class="toast"
+		role="status"
+		style:--lift={toast.lift ? `calc(${toast.lift}px + var(--tap) + var(--sp-3))` : undefined}
+	>
 		<span>{toast.message}</span>
 		{#if toast.action}
 			<button type="button" onclick={() => toast.act()}>{toast.action.label}</button>
@@ -15,7 +19,7 @@
 	.toast {
 		position: absolute;
 		left: 50%;
-		bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-4));
+		bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--lift, 0px) + var(--sp-4));
 		transform: translateX(-50%);
 		display: flex;
 		align-items: center;

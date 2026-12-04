@@ -8,6 +8,8 @@ export interface ToastAction {
 class ToastState {
 	message = $state<string | null>(null);
 	action = $state<ToastAction | null>(null);
+	/** px of fixed bottom bar (e.g. Ride & Record's controls) the toast should sit above */
+	lift = $state(0);
 	#timer: ReturnType<typeof setTimeout> | undefined;
 
 	show(message: string, ms = 2200, action: ToastAction | null = null) {

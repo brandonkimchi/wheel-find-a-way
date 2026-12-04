@@ -95,6 +95,14 @@ class RideRecorder {
 		return ride;
 	}
 
+	/** Cancel: stop and throw the ride away without saving. Returns whether it was a demo ride. */
+	discard(): boolean {
+		const { demo } = this.stop();
+		this.elapsed = 0;
+		this.metres = 0;
+		return demo;
+	}
+
 	/** "01:02:03" */
 	get clock() {
 		return clock(this.elapsed);

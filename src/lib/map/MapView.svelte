@@ -1019,7 +1019,7 @@
 	}
 	.report {
 		right: var(--sp-3);
-		height: 40px;
+		height: var(--tap); /* same height as the recenter button beside it */
 		gap: var(--sp-1);
 		padding: 0 var(--sp-3);
 		border-radius: 999px;

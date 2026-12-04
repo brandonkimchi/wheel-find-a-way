@@ -2,8 +2,17 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { House, MapPin, User } from '@lucide/svelte';
+	import { ride } from '#lib/stores/ride.svelte.ts';
 
 	const path = $derived(page.url.pathname);
+
+	// While a ride is recording, the Map tab goes back to the map screen you were
+	// last on (usually Ride & Record), not the "What would you like to do?" menu.
+	let lastMapScreen = $state<string>(resolve('/map/record'));
+	$effect(() => {
+		if (path.startsWith('/map/')) lastMapScreen = path + page.url.search;
+	});
+	const mapHref = $derived(ride.recording ? lastMapScreen : resolve('/map'));
 </script>
 
 <nav class="tabbar" aria-label="Main">
@@ -15,14 +24,17 @@
 		<House size={26} strokeWidth={2.2} />
 		<span class="label">Home</span>
 	</a>
+	<!-- mapHref is resolve('/map') or a path the router already resolved -->
+	<!-- eslint-disable svelte/no-navigation-without-resolve -->
 	<a
-		href={resolve('/map')}
+		href={mapHref}
 		class:active={path.startsWith('/map')}
 		aria-current={path.startsWith('/map') ? 'page' : undefined}
 	>
 		<MapPin size={26} strokeWidth={2.2} />
 		<span class="label">Map</span>
 	</a>
+	<!-- eslint-enable svelte/no-navigation-without-resolve -->
 	<a
 		href={resolve('/profile')}
 		class:active={path.startsWith('/profile') || path.startsWith('/people')}
