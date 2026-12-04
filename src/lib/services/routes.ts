@@ -35,8 +35,12 @@ export type Visibility = 'private' | 'followers' | 'public';
 /** The three choices, in the order they're offered. */
 export const VISIBILITY: { value: Visibility; label: string; hint: string }[] = [
 	{ value: 'private', label: 'Only me', hint: 'Only you can see this route.' },
-	{ value: 'followers', label: 'Followers', hint: 'People who follow you can see and ride it.' },
-	{ value: 'public', label: 'Community', hint: 'Everyone can find it in the community feed.' }
+	{ value: 'followers', label: 'Followers', hint: 'Only your followers can see this route.' },
+	{
+		value: 'public',
+		label: 'Public',
+		hint: 'Your followers and the whole community can see this route.'
+	}
 ];
 
 export interface SavedRoute {

@@ -23,18 +23,15 @@
 	import LoadError from '#lib/components/LoadError.svelte';
 	import RouteReviews from '#lib/components/RouteReviews.svelte';
 	import Panel from '#lib/components/Panel.svelte';
+	import RouteDetailsFields from '#lib/components/RouteDetailsFields.svelte';
 	import { formatDistance, formatDuration } from '#lib/geo.ts';
 	import {
 		deleteRoute,
-		DESCRIPTION_MAX,
 		getRoute,
-		NAME_MAX,
 		setVisibility,
 		toMapRoute,
 		updateRouteDetails,
-		ROUTE_TAGS,
 		tagLabel,
-		TAGS_MAX,
 		VISIBILITY,
 		type RouteTag,
 		type SavedRoute,
@@ -54,6 +51,7 @@
 	let busy = $state(false);
 	/** the rename / description form is open */
 	let editing = $state(false);
+	let draftVisibility = $state<Visibility>('private');
 	let draftName = $state('');
 	let draftDescription = $state('');
 	let draftTags = $state<RouteTag[]>([]);
@@ -120,22 +118,6 @@
 
 	const saved = $derived(route ? bookmarks.has(route.id) : false);
 
-	const SHARED_MESSAGE: Record<Visibility, string> = {
-		private: 'Only you can see this route now',
-		followers: 'Shared with your followers',
-		public: 'Shared to the community feed'
-	};
-
-	const changeVisibility = (visibility: Visibility) => {
-		if (!route || route.visibility === visibility) return;
-		run(async () => {
-			await setVisibility(route!.id, visibility);
-			route!.visibility = visibility;
-			route!.is_public = visibility === 'public';
-			toast.show(SHARED_MESSAGE[visibility]);
-		}, 'Could not update sharing');
-	};
-
 	/** Hand the route to the Navigate screen, which can start turn-by-turn. */
 	function openInMap() {
 		// the path is resolved; the rule just can't see through the added ?route= query
@@ -147,13 +129,8 @@
 		draftName = route!.name;
 		draftDescription = route!.description ?? '';
 		draftTags = [...(route!.tags ?? [])];
+		draftVisibility = route!.visibility;
 		editing = true;
-	}
-
-	function toggleTag(id: RouteTag) {
-		if (draftTags.includes(id)) draftTags = draftTags.filter((t) => t !== id);
-		else if (draftTags.length >= TAGS_MAX) toast.show(`Up to ${TAGS_MAX} tags`);
-		else draftTags = [...draftTags, id];
 	}
 
 	const saveEdit = (e: SubmitEvent) => {
@@ -167,6 +144,12 @@
 			route!.name = name;
 			route!.description = description;
 			route!.tags = tags;
+			const visibility = draftVisibility;
+			if (visibility !== route!.visibility) {
+				await setVisibility(route!.id, visibility);
+				route!.visibility = visibility;
+				route!.is_public = visibility === 'public';
+			}
 			editing = false;
 			toast.show('Route updated');
 		}, 'Could not save changes');
@@ -207,43 +190,16 @@
 	{:else}
 		<div class="actions">
 			<a class="pill" href="#reviews" aria-label="Rating, {route.rating_count ?? 0} ratings">
-				<Star size={18} />
+				<Star size={16} />
 				{route.rating_count
 					? `${Number(route.rating_avg).toFixed(1)} (${route.rating_count})`
 					: 'No ratings'}
 			</a>
 			<a class="pill" href="#reviews" aria-label="{route.comment_count ?? 0} comments">
-				<MessageSquare size={18} />
+				<MessageSquare size={16} />
 				{route.comment_count ?? 0}
 			</a>
 			<span class="spacer"></span>
-			{#if mine}
-				<fieldset class="audience" disabled={busy}>
-					<legend>Who can see this route</legend>
-					<div class="audience-options">
-						{#each VISIBILITY as v (v.value)}
-							<label class:on={route.visibility === v.value}>
-								<input
-									type="radio"
-									name="visibility"
-									value={v.value}
-									checked={route.visibility === v.value}
-									onchange={() => changeVisibility(v.value)}
-								/>
-								{#if v.value === 'private'}<Lock size={15} />{:else if v.value === 'followers'}<Users
-										size={15}
-									/>{:else}<Globe size={15} />{/if}
-								{v.label}
-							</label>
-						{/each}
-					</div>
-					<p class="audience-hint">
-						{VISIBILITY.find((v) => v.value === route!.visibility)?.hint}
-					</p>
-				</fieldset>
-			{:else if route.visibility === 'followers'}
-				<span class="audience-badge"><Users size={14} /> Shared with followers</span>
-			{/if}
 			<button
 				type="button"
 				class="round"
@@ -284,37 +240,18 @@
 				</button>
 			{/if}
 		</div>
+		{#if route.visibility === 'followers' && !mine}
+			<p class="audience-badge"><Users size={14} /> Shared with followers</p>
+		{/if}
 
 		{#if editing}
 			<form class="edit" onsubmit={saveEdit}>
-				<label>
-					<span>Name</span>
-					<input bind:value={draftName} maxlength={NAME_MAX} required autocomplete="off" />
-				</label>
-				<label>
-					<span>Description <small>(optional)</small></span>
-					<textarea
-						bind:value={draftDescription}
-						maxlength={DESCRIPTION_MAX}
-						rows="3"
-						placeholder="What's it like? Shade, slopes, good stops…"></textarea>
-					<small class="count">{draftDescription.length}/{DESCRIPTION_MAX}</small>
-				</label>
-				<fieldset class="tag-pick">
-					<legend>Tags <small>(up to {TAGS_MAX}, so riders can find it)</small></legend>
-					<div class="tag-options">
-						{#each ROUTE_TAGS as t (t.id)}
-							<button
-								type="button"
-								class:on={draftTags.includes(t.id)}
-								aria-pressed={draftTags.includes(t.id)}
-								onclick={() => toggleTag(t.id)}
-							>
-								{t.label}
-							</button>
-						{/each}
-					</div>
-				</fieldset>
+				<RouteDetailsFields
+					bind:name={draftName}
+					bind:description={draftDescription}
+					bind:tags={draftTags}
+					bind:visibility={draftVisibility}
+				/>
 				<div class="edit-actions">
 					<Button variant="secondary" onclick={() => (editing = false)} disabled={busy}>
 						Cancel
@@ -323,6 +260,20 @@
 				</div>
 			</form>
 		{:else}
+			{#if mine}
+				{@const audience = VISIBILITY.find((v) => v.value === route!.visibility)}
+				<div class="audience-now">
+					<p class="audience-title">
+						{#if route.visibility === 'private'}<Lock
+								size={18}
+							/>{:else if route.visibility === 'followers'}<Users size={18} />{:else}<Globe
+								size={18}
+							/>{/if}
+						{audience?.label}
+					</p>
+					<p class="audience-hint">{audience?.hint}</p>
+				</div>
+			{/if}
 			{#if route.description}<p class="description">{route.description}</p>{/if}
 			{#if route.tags?.length}
 				<ul class="tags" aria-label="Tags">
@@ -380,71 +331,14 @@
 		color: var(--text-muted);
 		text-align: center;
 	}
+	/* one row: ratings and comments on the left, the round buttons on the right */
 	.actions {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--sp-2);
+		gap: 6px;
 	}
 	.spacer {
 		flex: 1;
-	}
-	/* own lines under the buttons, so the row doesn't get crowded */
-	.audience,
-	.audience-badge {
-		order: 10;
-		flex-basis: 100%;
-	}
-	.audience {
-		margin: var(--sp-1) 0 0;
-		padding: 0;
-		border: none;
-		min-width: 0;
-	}
-	.audience legend {
-		margin-bottom: var(--sp-2);
-		padding: 0;
-		font-size: var(--fs-sm);
-		font-weight: 700;
-	}
-	/* segmented control: Only me | Followers | Community */
-	.audience-options {
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
-		border: 1.5px solid var(--border-strong);
-		border-radius: 999px;
-		overflow: hidden;
-	}
-	.audience-options label {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 4px;
-		min-height: 40px;
-		padding: 0 var(--sp-1);
-		font-size: var(--fs-sm);
-		font-weight: 700;
-		cursor: pointer;
-		white-space: nowrap;
-	}
-	.audience-options label + label {
-		border-left: 1.5px solid var(--border-strong);
-	}
-	.audience-options label.on {
-		background: var(--accent);
-		color: var(--accent-ink);
-	}
-	.audience-options input {
-		position: absolute;
-		opacity: 0;
-		pointer-events: none;
-	}
-	.audience-options label:has(input:focus-visible) {
-		outline: 2px solid var(--accent);
-		outline-offset: -4px;
-	}
-	.audience:disabled .audience-options {
-		opacity: 0.6;
 	}
 	.audience-hint {
 		margin: var(--sp-1) 0 0;
@@ -452,19 +346,33 @@
 		font-size: var(--fs-xs);
 	}
 	.audience-badge {
-		display: inline-flex;
+		margin: var(--sp-3) 0 0;
+		display: flex;
 		align-items: center;
 		gap: 4px;
 		color: var(--text-muted);
 		font-size: var(--fs-sm);
 		font-weight: 600;
 	}
+	/* your own route: who can see it, title over the explanation */
+	.audience-now {
+		margin-top: var(--sp-3);
+	}
+	.audience-title {
+		margin: 0;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: var(--fs-md);
+		font-weight: 800;
+	}
 	.pill {
 		height: 40px;
 		display: inline-flex;
 		align-items: center;
 		gap: var(--sp-1);
-		padding: 0 var(--sp-3);
+		min-width: 0; /* on a very narrow phone the text gives way, not the buttons */
+		padding: 0 var(--sp-2);
 		border: 1.5px solid var(--border-strong);
 		border-radius: var(--radius-sm);
 		background: var(--surface);
@@ -472,11 +380,16 @@
 		font-size: var(--fs-sm);
 		font-weight: 700;
 		white-space: nowrap;
+		overflow: hidden;
 		text-decoration: none;
 	}
+	.pill :global(svg) {
+		flex: none;
+	}
 	.round {
-		width: 40px;
-		height: 40px;
+		flex: none;
+		width: 36px;
+		height: 36px;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -497,33 +410,6 @@
 		flex-direction: column;
 		gap: var(--sp-3);
 		margin-top: var(--sp-4);
-	}
-	.edit label {
-		display: flex;
-		flex-direction: column;
-		gap: var(--sp-1);
-		font-weight: 600;
-		font-size: var(--fs-sm);
-	}
-	.edit small {
-		color: var(--text-muted);
-		font-weight: 500;
-	}
-	.edit .count {
-		align-self: flex-end;
-	}
-	.edit input,
-	.edit textarea {
-		padding: var(--sp-2) var(--sp-3);
-		border: 1.5px solid var(--border-strong);
-		border-radius: var(--radius-sm);
-		background: var(--surface);
-		color: var(--text);
-		font: inherit;
-		font-weight: 400;
-		/* 16px stops iOS zooming in on focus */
-		font-size: 16px;
-		resize: vertical;
 	}
 	.edit-actions {
 		display: flex;
@@ -549,40 +435,6 @@
 		border-radius: 999px;
 		font-size: var(--fs-xs);
 		font-weight: 600;
-	}
-	.tag-pick {
-		margin: 0;
-		padding: 0;
-		border: none;
-		min-width: 0;
-	}
-	.tag-pick legend {
-		margin-bottom: var(--sp-1);
-		padding: 0;
-		font-size: var(--fs-sm);
-		font-weight: 600;
-	}
-	.tag-options {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--sp-1);
-	}
-	.tag-options button {
-		min-height: 34px;
-		padding: 0 var(--sp-3);
-		border: 1.5px solid var(--border-strong);
-		border-radius: 999px;
-		background: var(--surface);
-		color: var(--text);
-		font: inherit;
-		font-size: var(--fs-sm);
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.tag-options button.on {
-		border-color: var(--accent);
-		background: var(--accent);
-		color: var(--accent-ink);
 	}
 	.stats {
 		display: flex;

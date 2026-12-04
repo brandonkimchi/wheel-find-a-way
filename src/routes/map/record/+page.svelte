@@ -1,6 +1,6 @@
 <script lang="ts">
 	// 2C. Map View (Ride & Record) — press to start, live timer + distance, pause for
-	// a break, stop to save.
+	// a break, stop to upload the ride now or just save it.
 	// The recording itself lives in the shared `ride` store, so it keeps running
 	// while you plan a route or navigate; this screen is its controls.
 	import { goto } from '$app/navigation';
@@ -19,20 +19,39 @@
 		ride.start();
 	}
 
-	async function stop() {
+	/**
+	 * The prompt covering the controls: Cancel asks first so a stray tap can't throw
+	 * a ride away, and Stop asks whether to upload the ride now or just save it.
+	 */
+	let prompt = $state<'cancel' | 'finish' | null>(null);
+	/** Stop paused the clock for its prompt; "Keep recording" should carry on */
+	let pausedForPrompt = false;
+
+	function askFinish() {
+		pausedForPrompt = !ride.paused;
+		ride.pause(); // the ride is over unless they say otherwise
+		prompt = 'finish';
+	}
+
+	function keepRecording() {
+		if (prompt === 'finish' && pausedForPrompt) ride.resume();
+		prompt = null;
+	}
+
+	/** Stop and save (as Only me), then either open the Upload page or the saved ride. */
+	async function finish(uploadNow: boolean) {
+		prompt = null;
 		const finished = ride.stop();
 		// A no-GPS demo ride borrowed the mock position source: hand it back to real GPS.
 		if (finished.demo) location.startGps();
 		const id = await saveRecording(finished);
-		// Open the saved ride so it can be shared.
-		if (id) await goto(resolve('/map/routes/[id]', { id }));
+		if (!id) return; // not saved (demo, too short, logged out): its toast says why
+		if (uploadNow) await goto(resolve('/map/routes/[id]/upload', { id }));
+		else await goto(resolve('/map/routes/[id]', { id }));
 	}
 
-	// Cancel asks first, so a stray tap can't throw a ride away.
-	let confirmingCancel = $state(false);
-
 	function cancel() {
-		confirmingCancel = false;
+		prompt = null;
 		const wasDemo = ride.discard();
 		if (wasDemo) location.startGps();
 		toast.show('Recording cancelled');
@@ -40,7 +59,7 @@
 
 	// the recording ended some other way (e.g. on arrival): drop a stale prompt
 	$effect(() => {
-		if (!ride.recording) confirmingCancel = false;
+		if (!ride.recording) prompt = null;
 	});
 
 	// GPS blocked or off (e.g. on a laptop, or permission denied)? Fall back to a demo
@@ -63,7 +82,7 @@
 <Panel handle={false}>
 	<!-- both views share one grid cell, so the prompt keeps the panel's height -->
 	<div class="stack">
-		<div class="view" class:covered={confirmingCancel} inert={confirmingCancel}>
+		<div class="view" class:covered={prompt} inert={!!prompt}>
 			<div class="controls">
 				{#if ride.recording}
 					<div class="stat" class:on-hold={ride.paused}>
@@ -74,8 +93,8 @@
 						class="rec stop"
 						class:still={ride.paused}
 						type="button"
-						aria-label="Stop recording and save"
-						onclick={stop}
+						aria-label="Stop recording"
+						onclick={askFinish}
 					>
 						<span class="square"></span>
 					</button>
@@ -96,7 +115,7 @@
 			</div>
 			{#if ride.recording}
 				<div class="actions">
-					<button class="pill cancel" type="button" onclick={() => (confirmingCancel = true)}>
+					<button class="pill cancel" type="button" onclick={() => (prompt = 'cancel')}>
 						<X size={18} strokeWidth={2.6} />
 						Cancel
 					</button>
@@ -128,7 +147,24 @@
 				</p>
 			{/if}
 		</div>
-		{#if confirmingCancel}
+		{#if prompt === 'finish'}
+			<div
+				class="confirm"
+				role="alertdialog"
+				aria-labelledby="finish-title"
+				aria-describedby="finish-desc"
+			>
+				<p id="finish-title" class="confirm-title">Finish this ride?</p>
+				<p id="finish-desc" class="confirm-desc">
+					<span class="confirm-stats">{ride.clock} · {(ride.metres / 1000).toFixed(1)} km</span>
+				</p>
+				<div class="confirm-actions">
+					<button class="pill" type="button" onclick={() => finish(false)}>Save</button>
+					<button class="pill primary" type="button" onclick={() => finish(true)}> Upload </button>
+				</div>
+				<button class="keep" type="button" onclick={keepRecording}>Keep recording</button>
+			</div>
+		{:else if prompt === 'cancel'}
 			<div
 				class="confirm"
 				role="alertdialog"
@@ -141,9 +177,7 @@
 					This ride will be discarded and won't be saved.
 				</p>
 				<div class="confirm-actions">
-					<button class="pill" type="button" onclick={() => (confirmingCancel = false)}>
-						Keep recording
-					</button>
+					<button class="pill" type="button" onclick={keepRecording}> Keep recording </button>
 					<button class="pill discard" type="button" onclick={cancel}>Yes, cancel</button>
 				</div>
 			</div>
@@ -313,6 +347,25 @@
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		gap: var(--sp-3);
+	}
+	.pill.primary {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	/* a quiet way back out of the Stop prompt */
+	.keep {
+		align-self: center;
+		margin-top: calc(var(--sp-2) * -1);
+		min-height: 28px;
+		padding: 0 var(--sp-3);
+		border: none;
+		background: none;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		cursor: pointer;
 	}
 	.pill.discard {
 		border-color: var(--danger);
