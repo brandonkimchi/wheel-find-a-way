@@ -5,6 +5,8 @@
 	// while you plan a route or navigate; this screen is its controls.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
 	import { ChevronLeft, Pause, Play, X } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import { DEFAULT_ORIGIN } from '#lib/mocks/places.ts';
@@ -56,6 +58,12 @@
 		if (wasDemo) location.startGps();
 		toast.show('Recording cancelled');
 	}
+
+	// Navigate's "Ride ended" card sends the rider here with ?finish=1 to end the
+	// recording: open the Stop prompt straight away.
+	onMount(() => {
+		if (page.url.searchParams.get('finish') === '1' && ride.recording) askFinish();
+	});
 
 	// the recording ended some other way (e.g. on arrival): drop a stale prompt
 	$effect(() => {

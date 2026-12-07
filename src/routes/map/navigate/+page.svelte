@@ -740,6 +740,7 @@
 		// with the phone when you're standing or walking
 		location.startCompass();
 		mapView.startNavigation();
+		ended = null;
 		// a new ride: reports on the route are asked about again
 		dismissed.clear();
 		asked.clear();
@@ -766,6 +767,74 @@
 		}, 30_000);
 		return () => clearInterval(t);
 	});
+
+	/**
+	 * Pressed End partway along a route: what the "Ride ended" card shows. Null
+	 * once the rider has dealt with it (Done / Finish ride) or started something new.
+	 */
+	let ended = $state<{ metres: number; to: string; index: number } | null>(null);
+	/** End paused the recording's clock; carrying on (any way) should start it again */
+	let pausedByEnd = false;
+
+	function resumeIfEndPaused() {
+		if (pausedByEnd) ride.resume();
+		pausedByEnd = false;
+	}
+
+	/**
+	 * The End button mid-ride. Instead of dropping back to the planned-route view
+	 * (which, from halfway along, offers "Ride to the start first" as if the ride
+	 * never happened), show a "Ride ended" card with what was covered and, with a
+	 * recording running, the choice to finish it or keep it going.
+	 * On the way to a route's start, or walking to a bike, End still shows the
+	 * planned route: nothing has been ridden yet.
+	 */
+	function stopRide() {
+		const route = mapView.route;
+		const card =
+			route && !pendingRoute && !rental
+				? { metres: along, to: route.to.name, index: mapView.progressIndex }
+				: null;
+		endNavigation();
+		ended = card;
+		// the ride is over unless they say otherwise: the clock stops with it
+		if (card && ride.recording && !ride.paused) {
+			ride.pause();
+			pausedByEnd = true;
+		}
+	}
+
+	/**
+	 * End was a slip: carry on with the same ride from where the rider is. Unlike
+	 * a fresh start, reports already answered stay answered and the recording is
+	 * left as it is.
+	 */
+	function continueRide() {
+		const route = mapView.route;
+		if (!route || !ended) return;
+		const from = ended.index;
+		ended = null;
+		resumeIfEndPaused();
+		mapView.startNavigation();
+		mapView.progressIndex = from;
+		// the simulated rider picks the line up again from where it stopped
+		if (navSettings.simulate) location.startMock(route.coordinates.slice(from));
+	}
+
+	/** Back to the search screen once the ended ride has been dealt with. */
+	function doneEnded() {
+		ended = null;
+		resumeIfEndPaused();
+		reset();
+	}
+
+	/** Finish the recording on Ride & Record, which opens its Stop prompt (save or upload). */
+	function finishEnded() {
+		resumeIfEndPaused(); // Ride & Record's Stop prompt pauses it again itself
+		// the path is resolved; the rule just can't see through the added ?finish= query
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
+		goto(`${resolve('/map/record')}?finish=1`);
+	}
 
 	/** End the ride and return to the planned-route view. */
 	function endNavigation() {
@@ -1000,6 +1069,7 @@
 	}
 
 	function reset() {
+		ended = null;
 		destination = null;
 		choosing = false;
 		query = '';
@@ -1218,7 +1288,7 @@
 					<span class="eta"><strong>{eta}</strong> arrival</span>
 					<span class="left">{formatDuration(leftS)} · {formatDistance(leftM)}</span>
 				</div>
-				<button class="end" type="button" aria-label="End navigation" onclick={endNavigation}>
+				<button class="end" type="button" aria-label="End navigation" onclick={stopRide}>
 					<Square size={16} /> End
 				</button>
 			</div>
@@ -1276,6 +1346,35 @@
 				</li>
 			{/each}
 		</ol>
+	{:else if ended}
+		<!-- ── Ride ended early (End mid-ride) ─────────────────────────── -->
+		<div class="arrived" role="status">
+			<Square size={24} fill="currentColor" />
+			<div class="turn-text">
+				<span class="instruction">Ride ended</span>
+				<span class="turn-dist">{formatDistance(ended.metres)} of the way to {ended.to}</span>
+				{#if ride.recording}
+					<span class="turn-dist"
+						>{ride.paused ? 'Recording paused' : 'Recording'} · {ride.clock} · {(
+							ride.metres / 1000
+						).toFixed(1)} km</span
+					>
+				{/if}
+			</div>
+		</div>
+		<div class="arrived-actions">
+			<!-- pressed End by mistake: pick the ride back up from here -->
+			<Button block onclick={continueRide}><Play size={18} /> Continue ride</Button>
+			{#if ride.recording}
+				<!-- Ride & Record's Stop prompt: save, upload, or carry on -->
+				<Button block variant="secondary" onclick={finishEnded}>
+					<Square size={16} /> Finish ride
+				</Button>
+				<Button block variant="secondary" onclick={doneEnded}>Done, keep recording</Button>
+			{:else}
+				<Button block variant="secondary" onclick={doneEnded}>Done</Button>
+			{/if}
+		</div>
 	{:else if showSettings}
 		<!-- ── Navigation Settings ─────────────────────────────────────── -->
 		<div class="sheet-head">
