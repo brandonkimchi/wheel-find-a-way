@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 
@@ -79,11 +79,16 @@
 
 	// Each swipeable panel starts at its default height; reset the shared state
 	// on mount so a previous screen's 'full' doesn't leave the controls hidden.
+	// untrack: SNAP changes whenever the page adjusts `reserveTop` (the turn banner
+	// growing mid-ride), and that must not re-run this reset, or the map's
+	// recenter/Report buttons would jump up to the default height while the panel
+	// stays collapsed.
 	$effect(() => {
-		if (handle) {
+		if (!handle) return;
+		untrack(() => {
 			mapView.panelSnap = 'default';
 			mapView.panelFraction = SNAP.default;
-		}
+		});
 	});
 
 	// The fixed bar (handle=false, e.g. Ride & Record) has no snap points, so measure
