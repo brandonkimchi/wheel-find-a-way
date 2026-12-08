@@ -1,4 +1,5 @@
 import type { Place } from '#lib/types.ts';
+import { fetchWithRetry } from './retry.ts';
 
 /**
  * OneMap place search (address / building / MRT names).
@@ -32,7 +33,7 @@ export async function oneMapSearch(
 	url.searchParams.set('getAddrDetails', 'Y');
 	url.searchParams.set('pageNum', '1');
 
-	const res = await fetch(url, {
+	const res = await fetchWithRetry(fetch, url, {
 		headers: token ? { Authorization: token } : undefined,
 		signal: AbortSignal.timeout(8_000)
 	});

@@ -5,6 +5,8 @@
  * With an email + password we log in ourselves, cache the token in memory and
  * renew it shortly before it expires. A pasted ONEMAP_TOKEN is the fallback.
  */
+import { fetchWithRetry } from './retry.ts';
+
 const TOKEN_URL = 'https://www.onemap.gov.sg/api/auth/post/getToken';
 
 export interface OneMapCredentials {
@@ -14,11 +16,17 @@ export interface OneMapCredentials {
 }
 
 let cached: { token: string; expiresAt: number } | null = null;
+/** a login under way: requests arriving meanwhile wait for it instead of logging in again */
+let pending: Promise<string> | null = null;
 
 async function login(email: string, password: string, fetch: typeof globalThis.fetch) {
 	if (cached && cached.expiresAt - Date.now() > 10 * 60_000) return cached.token;
+	pending ??= freshLogin(email, password, fetch).finally(() => (pending = null));
+	return pending;
+}
 
-	const res = await fetch(TOKEN_URL, {
+async function freshLogin(email: string, password: string, fetch: typeof globalThis.fetch) {
+	const res = await fetchWithRetry(fetch, TOKEN_URL, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ email, password })
