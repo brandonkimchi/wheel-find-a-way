@@ -724,6 +724,9 @@
 			thanked = true;
 			setTimeout(() => (thanked = false), 2500);
 		}
+		// A guest's answer still steers their own ride (Yes → offer to reroute), but
+		// only logged-in riders' answers are saved and count toward clearing a report.
+		if (!auth.user) return;
 		try {
 			await answerHazard(h.id, stillThere);
 			// "No" may take it off the map
