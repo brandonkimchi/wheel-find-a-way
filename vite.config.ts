@@ -13,7 +13,9 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter()
+			adapter: adapter(),
+			// check for a new deploy every 2 minutes (default: hourly); see +layout.svelte
+			version: { pollInterval: 120_000 }
 		})
 	]
 });
