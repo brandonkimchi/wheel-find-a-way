@@ -16,7 +16,8 @@ class HazardStore {
 	#lastBox: [LngLat, LngLat] | null = null;
 	/** the map view that #lastBox was padded from */
 	#lastView: [LngLat, LngLat] | null = null;
-	#answeredLoaded = false;
+	/** whose answers `answered` holds: a user id, null for a guest, undefined before the first load */
+	#answeredFor: string | null | undefined = undefined;
 
 	/** when #lastBox was loaded (ms) */
 	#loadedAt = 0;
@@ -24,12 +25,14 @@ class HazardStore {
 	/**
 	 * Load hazards for what the map shows (west/south, east/north). Fetches a box
 	 * 50% bigger and skips reloads while the view stays inside it, because during
-	 * navigation the camera moves every second. Silent when logged out.
+	 * navigation the camera moves every second. Guests get hazards too (but no answers).
 	 */
 	async load(view: [LngLat, LngLat], force = false) {
-		if (!supabase || !auth.user) return;
+		if (!supabase) return;
+		const who = auth.user?.id ?? null;
+		const sameRider = this.#answeredFor === who;
 		const fresh = Date.now() - this.#loadedAt < 60_000;
-		if (!force && fresh && this.#lastBox && contains(this.#lastBox, view)) return;
+		if (!force && sameRider && fresh && this.#lastBox && contains(this.#lastBox, view)) return;
 
 		this.#lastView = view;
 		const [[w, s], [e, n]] = view;
@@ -44,13 +47,13 @@ class HazardStore {
 		try {
 			const [list, answered] = await Promise.all([
 				hazardsIn(box),
-				this.#answeredLoaded ? null : answeredIds()
+				sameRider ? null : answeredIds()
 			]);
 			if (this.#lastBox !== box) return; // a newer load is on its way
 			this.list = list;
 			if (answered) {
 				this.answered = answered;
-				this.#answeredLoaded = true;
+				this.#answeredFor = who;
 			}
 		} catch (e) {
 			console.error('Hazards failed to load:', e);

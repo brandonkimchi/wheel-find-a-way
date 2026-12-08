@@ -634,9 +634,11 @@
 		]);
 	}
 
-	// The first load can happen before we know who's logged in; retry once we do.
+	// Guests see hazards too (supabase/18_guest_hazards.sql). Load again when someone
+	// logs in or out, so the "already answered" list matches who's riding.
 	$effect(() => {
-		if (mapReady && auth.user) loadHazards();
+		void auth.user;
+		if (mapReady) loadHazards();
 	});
 
 	/** below this zoom, hazard pins hide their labels (unless they're on the route) */
