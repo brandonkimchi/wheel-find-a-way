@@ -41,19 +41,28 @@ async function post<T>(body: object): Promise<T> {
 }
 
 /**
- * Try once more before giving up. When many riders plan at the same moment,
- * OneMap and OpenRouteService can both turn a request away even after the
- * server's own retries; a few seconds later the same request goes through.
- * The random part of the wait keeps everyone's second try from landing together.
+ * Waits before trying again (ms, before the random part is added). When many
+ * riders plan at the same moment, OneMap and OpenRouteService can both turn a
+ * request away even after the server's own retries; a few seconds later the
+ * same request goes through. The second wait is longer, to get past a longer
+ * busy spell (a 50-rider load test still had one route fail after one retry).
  */
-async function withOneRetry<T>(attempt: () => Promise<T>): Promise<T> {
-	try {
-		return await attempt();
-	} catch (e) {
-		if (!(e instanceof NoRealRouteError)) throw e;
-		await new Promise((r) => setTimeout(r, 2000 + Math.random() * 2000));
-		return attempt();
+const RETRY_WAITS_MS = [2000, 5000];
+
+/**
+ * Try up to twice more before giving up. The random part of each wait
+ * (up to as long again) keeps everyone's retries from landing together.
+ */
+async function withRetries<T>(attempt: () => Promise<T>): Promise<T> {
+	for (const wait of RETRY_WAITS_MS) {
+		try {
+			return await attempt();
+		} catch (e) {
+			if (!(e instanceof NoRealRouteError)) throw e;
+			await new Promise((r) => setTimeout(r, wait + Math.random() * wait));
+		}
 	}
+	return attempt();
 }
 
 /**
@@ -65,7 +74,7 @@ export function fetchRoute(
 	to: Place,
 	mode: 'cycle' | 'walk' = 'cycle'
 ): Promise<Route> {
-	return withOneRetry(async () => {
+	return withRetries(async () => {
 		const route = await post<Route>({ from, to, mode });
 		if (!isReal(route)) throw new NoRealRouteError();
 		return route;
@@ -77,7 +86,7 @@ export function fetchRoute(
  * `avoid` lists spots (e.g. a reported closure) the routes should steer clear of.
  */
 export function fetchRouteOptions(from: Place, to: Place, avoid: LngLat[] = []): Promise<Route[]> {
-	return withOneRetry(async () => {
+	return withRetries(async () => {
 		const routes = (await post<Route[]>({ from, to, alternatives: true, avoid })).filter(isReal);
 		if (!routes.length) throw new NoRealRouteError();
 		return routes;
