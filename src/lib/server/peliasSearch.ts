@@ -1,4 +1,5 @@
 import type { LngLat, Place } from '#lib/types.ts';
+import { fetchWithRetry } from './retry.ts';
 
 /**
  * Address search through OpenRouteService's geocoder (Pelias, run by HeiGIT), with
@@ -35,7 +36,7 @@ async function query(
 		url.searchParams.set('focus.point.lon', String(near[0]));
 		url.searchParams.set('focus.point.lat', String(near[1]));
 	}
-	const res = await fetch(url, {
+	const res = await fetchWithRetry(fetch, url, {
 		headers: { Authorization: key },
 		signal: AbortSignal.timeout(8_000)
 	});

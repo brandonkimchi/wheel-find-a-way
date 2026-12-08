@@ -2,6 +2,7 @@ import { json, error } from '@sveltejs/kit';
 import { ORS_API_KEY, ONEMAP_TOKEN, ONEMAP_EMAIL, ONEMAP_PASSWORD } from '$app/env/private';
 import { mockRoute } from '#lib/mocks/mockRoute.ts';
 import { getOneMapToken, hasOneMapCredentials } from '#lib/server/onemapAuth.ts';
+import { fetchWithRetry } from '#lib/server/retry.ts';
 import {
 	decodePolyline,
 	distance,
@@ -254,7 +255,7 @@ async function oneMap(
 		`https://www.onemap.gov.sg/api/public/routingsvc/route` +
 		`?start=${start}&end=${end}&routeType=${mode}`;
 
-	const res = await fetch(url, { headers: { Authorization: key } });
+	const res = await fetchWithRetry(fetch, url, { headers: { Authorization: key } });
 	if (!res.ok) throw new Error(`OneMap ${res.status}: ${await res.text()}`);
 
 	const data = (await res.json()) as {
@@ -370,7 +371,7 @@ async function openRouteService(
 		.filter((p) => distance(p, from.coord) > fenceM + 10 && distance(p, to.coord) > fenceM + 10)
 		.map((p) => [squareAround(p, fenceM)]);
 	const profile = mode === 'walk' ? 'foot-walking' : 'cycling-regular';
-	const res = await fetch(`${ORS_DIRECTIONS}/${profile}/geojson`, {
+	const res = await fetchWithRetry(fetch, `${ORS_DIRECTIONS}/${profile}/geojson`, {
 		method: 'POST',
 		headers: { Authorization: key, 'Content-Type': 'application/json' },
 		body: JSON.stringify({
