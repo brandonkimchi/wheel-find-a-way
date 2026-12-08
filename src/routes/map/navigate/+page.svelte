@@ -736,6 +736,22 @@
 		}
 	}
 
+	/** "Record this ride" switch under Start navigation (the Record route setting, remembered). */
+	function setRecord(on: boolean) {
+		navSettings.autoRecord = on;
+		navSettings.save();
+	}
+
+	/** Mid-ride, not recording yet: start now, from where the rider is. */
+	function recordFromHere() {
+		if (ride.recording) return;
+		ride.start();
+		toast.show(
+			auth.user ? 'Recording your ride' : 'Recording. Log in before you finish to save it',
+			3000
+		);
+	}
+
 	/** Begin the ride: nav mode, tilted follow-camera, big arrow marker. */
 	function startNavigation() {
 		if (!mapView.route) return;
@@ -1201,6 +1217,33 @@
 
 <!-- How to get a shared bike once you're at the parking: the app can't unlock one
      itself, so it points to the companies that can. -->
+{#snippet recordSwitch()}
+	<!-- record while navigating: decided right where the ride starts (same as the
+	     Record route setting, so it's remembered for next time) -->
+	<label class="record-switch" class:on={navSettings.autoRecord || ride.recording}>
+		<Circle size={14} fill="currentColor" class="rec-dot" />
+		<span>
+			{ride.recording ? 'Already recording' : 'Record this ride'}
+			<small>
+				{#if ride.recording}
+					Your recording carries on while you navigate
+				{:else if auth.user}
+					Saved to your Recorded rides when you finish
+				{:else}
+					Log in before you finish to save it
+				{/if}
+			</small>
+		</span>
+		<input
+			type="checkbox"
+			role="switch"
+			disabled={ride.recording}
+			checked={navSettings.autoRecord || ride.recording}
+			onchange={(e) => setRecord(e.currentTarget.checked)}
+		/>
+	</label>
+{/snippet}
+
 {#snippet unlockHint()}
 	<div class="unlock">
 		<p>
@@ -1325,6 +1368,11 @@
 						{/if}
 					</button>
 				</div>
+			{:else}
+				<!-- not recording: one tap starts it from here, directions carry on -->
+				<button type="button" class="rec-start" onclick={recordFromHere}>
+					<Circle size={12} fill="currentColor" class="rec-dot" /> Record this ride from here
+				</button>
 			{/if}
 		{/if}
 
@@ -1610,12 +1658,14 @@
 						Start navigation anyway
 					</Button>
 				</div>
+				{@render recordSwitch()}
 			{:else}
 				<div class="start">
 					<Button block disabled={planning} onclick={startNavigation}>
 						<Play size={18} /> Start navigation
 					</Button>
 				</div>
+				{@render recordSwitch()}
 			{/if}
 		{:else if planning}
 			<p class="summary muted">Planning your ride…</p>
@@ -1917,7 +1967,8 @@
 		margin-bottom: var(--sp-4);
 	}
 	/* checkbox drawn as an on/off switch, like the sketch */
-	.setting input {
+	.setting input,
+	.record-switch input {
 		flex: none;
 		appearance: none;
 		width: 52px;
@@ -1930,7 +1981,8 @@
 		cursor: pointer;
 		transition: background 0.15s;
 	}
-	.setting input::after {
+	.setting input::after,
+	.record-switch input::after {
 		content: '';
 		position: absolute;
 		top: 3px;
@@ -1941,15 +1993,18 @@
 		background: var(--border-strong);
 		transition: transform 0.15s;
 	}
-	.setting input:checked {
+	.setting input:checked,
+	.record-switch input:checked {
 		background: var(--accent);
 		border-color: var(--accent);
 	}
-	.setting input:checked::after {
+	.setting input:checked::after,
+	.record-switch input:checked::after {
 		background: var(--surface);
 		transform: translateX(22px);
 	}
-	.setting input:focus-visible {
+	.setting input:focus-visible,
+	.record-switch input:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
@@ -2569,6 +2624,68 @@
 		font-size: var(--fs-sm);
 		cursor: pointer;
 	}
+	/* ── Record this ride: the switch under Start navigation ──────── */
+	.record-switch {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-3);
+		margin: 0 0 var(--sp-3);
+		padding: var(--sp-2) var(--sp-3);
+		border: 1.5px solid var(--border-strong);
+		border-radius: var(--radius);
+		cursor: pointer;
+	}
+	.record-switch > span {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		font-weight: 700;
+	}
+	.record-switch small {
+		color: var(--text-muted);
+		font-weight: 500;
+		font-size: var(--fs-xs);
+	}
+	.record-switch :global(.rec-dot) {
+		flex: none;
+		color: var(--text-muted);
+	}
+	.record-switch.on {
+		border-color: var(--danger);
+	}
+	.record-switch.on :global(.rec-dot) {
+		color: var(--danger);
+	}
+	.record-switch input:checked {
+		background: var(--danger);
+		border-color: var(--danger);
+	}
+	.record-switch input:disabled {
+		cursor: default;
+		opacity: 0.7;
+	}
+	/* riding without recording: start it here */
+	.rec-start {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--sp-2);
+		width: 100%;
+		min-height: 44px;
+		margin-top: var(--sp-3);
+		border: 1.5px dashed var(--border-strong);
+		border-radius: var(--radius);
+		background: var(--surface);
+		color: var(--text);
+		font-weight: 700;
+		font-size: var(--fs-sm);
+		cursor: pointer;
+	}
+	.rec-start :global(.rec-dot) {
+		color: var(--danger);
+	}
+
 	/* ── Recording while navigating: status + Pause / Resume ──────── */
 	.rec-row {
 		display: flex;
