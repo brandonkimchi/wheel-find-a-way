@@ -41,31 +41,47 @@ async function post<T>(body: object): Promise<T> {
 }
 
 /**
+ * Try once more before giving up. When many riders plan at the same moment,
+ * OneMap and OpenRouteService can both turn a request away even after the
+ * server's own retries; a few seconds later the same request goes through.
+ * The random part of the wait keeps everyone's second try from landing together.
+ */
+async function withOneRetry<T>(attempt: () => Promise<T>): Promise<T> {
+	try {
+		return await attempt();
+	} catch (e) {
+		if (!(e instanceof NoRealRouteError)) throw e;
+		await new Promise((r) => setTimeout(r, 2000 + Math.random() * 2000));
+		return attempt();
+	}
+}
+
+/**
  * Ask our own server for a route. The server decides which provider to use.
  * `mode: 'walk'` gets a route on foot, for walking to a shared bike.
  */
-export async function fetchRoute(
+export function fetchRoute(
 	from: Place,
 	to: Place,
 	mode: 'cycle' | 'walk' = 'cycle'
 ): Promise<Route> {
-	const route = await post<Route>({ from, to, mode });
-	if (!isReal(route)) throw new NoRealRouteError();
-	return route;
+	return withOneRetry(async () => {
+		const route = await post<Route>({ from, to, mode });
+		if (!isReal(route)) throw new NoRealRouteError();
+		return route;
+	});
 }
 
 /**
  * Up to 3 different routes to choose from (often just 1 for short trips).
  * `avoid` lists spots (e.g. a reported closure) the routes should steer clear of.
  */
-export async function fetchRouteOptions(
-	from: Place,
-	to: Place,
-	avoid: LngLat[] = []
-): Promise<Route[]> {
-	const routes = (await post<Route[]>({ from, to, alternatives: true, avoid })).filter(isReal);
-	if (!routes.length) throw new NoRealRouteError();
-	return routes;
+export function fetchRouteOptions(from: Place, to: Place, avoid: LngLat[] = []): Promise<Route[]> {
+	return withOneRetry(async () => {
+		const routes = (await post<Route[]>({ from, to, alternatives: true, avoid })).filter(isReal);
+		if (!routes.length) throw new NoRealRouteError();
+		return routes;
+	});
 }
 
 /** The message to show for a failed routing call: the "no real route" one, or `fallback`. */
