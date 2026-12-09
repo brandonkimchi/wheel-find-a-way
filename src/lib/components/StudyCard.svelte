@@ -1,35 +1,30 @@
 <script lang="ts">
-	// The Prolific study task, floating under the header for participants only
-	// (src/lib/stores/study.svelte.ts). Once the report has been undone, it sends
-	// them back to Prolific with the completion code.
-	import { ClipboardList, ChevronDown, ChevronUp } from '@lucide/svelte';
+	// The study task, floating under the header for participants only (opened through
+	// a study link, see src/lib/stores/study.svelte.ts). Once the report has been
+	// removed, it shows how long the task took: Report tapped → report removed.
+	import { ClipboardList, ChevronDown, ChevronUp, Timer } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { study } from '#lib/stores/study.svelte.ts';
 
 	let hidden = $state(false);
-	let copied = $state(false);
 	const onMap = $derived(page.url.pathname.startsWith('/map'));
-
-	async function copy() {
-		try {
-			await navigator.clipboard.writeText(study.code);
-			copied = true;
-		} catch {
-			// no clipboard access: the code is on screen to copy by hand
-		}
-	}
+	const seconds = $derived(
+		study.participant?.ms != null ? (study.participant.ms / 1000).toFixed(1) : null
+	);
 </script>
 
 {#if study.participant}
-	<section class="study" class:done={study.participant.done} aria-label="Study task">
-		{#if study.participant.done}
+	<section class="study" class:done={!!seconds} aria-label="Study task">
+		{#if seconds}
 			<h2>Task complete, thank you!</h2>
-			<p class="small">Your completion code:</p>
-			<button type="button" class="code" onclick={copy}>{study.code}</button>
-			{#if copied}<p class="small">Copied</p>{/if}
-			<p class="small">Enter it on Prolific, or tap the button to go straight back.</p>
-			<a class="primary" href={study.returnUrl}>Return to Prolific</a>
+			<p class="small">Your time</p>
+			<p class="time"><Timer size={28} /> {seconds} s</p>
+			<p class="small">
+				Please screenshot this or write it down. Participant
+				<b class="pid">{study.participant.pid}</b>
+			</p>
+			<button type="button" class="secondary" onclick={() => study.again()}>Start again</button>
 		{:else}
 			<button type="button" class="head" onclick={() => (hidden = !hidden)}>
 				<ClipboardList size={18} />
@@ -44,7 +39,9 @@
 						Right after, you notice you put it in the wrong place. <b>Remove your report</b>.
 					</li>
 				</ol>
-				<p class="small">Please be as quick and accurate as you can.</p>
+				<p class="small">
+					The timer starts when you tap Report. Please be as quick and accurate as you can.
+				</p>
 				{#if !onMap}
 					<a class="primary" href={resolve('/map')}>Go to the map</a>
 				{/if}
@@ -103,28 +100,42 @@
 		color: var(--text-muted);
 		font-size: var(--fs-sm);
 	}
-	.primary {
-		display: block;
-		padding: var(--sp-3);
-		border-radius: var(--radius);
-		background: var(--accent);
-		color: var(--accent-ink);
-		font-weight: 700;
-		text-align: center;
-		text-decoration: none;
+	.pid {
+		white-space: nowrap;
 	}
-	/* big enough to read off and type into Prolific; tap copies it */
-	.code {
+	.time {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--sp-2);
+		margin: 0;
 		padding: var(--sp-2);
-		border: 1.5px dashed var(--border-strong);
 		border-radius: var(--radius);
 		background: var(--surface-2);
 		color: var(--text);
-		font: inherit;
-		font-family: monospace;
 		font-size: var(--fs-xl);
+		font-weight: 800;
+		font-variant-numeric: tabular-nums;
+	}
+	.primary,
+	.secondary {
+		display: block;
+		padding: var(--sp-3);
+		border-radius: var(--radius);
+		font: inherit;
 		font-weight: 700;
-		letter-spacing: 0.1em;
+		text-align: center;
+		text-decoration: none;
 		cursor: pointer;
+	}
+	.primary {
+		border: none;
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	.secondary {
+		border: 1.5px solid var(--border-strong);
+		background: var(--surface);
+		color: var(--text);
 	}
 </style>
