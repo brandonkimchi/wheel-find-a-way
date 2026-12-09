@@ -81,7 +81,7 @@
 	import { PassWatcher } from '#lib/hazardPasses.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { ride, saveRecording } from '#lib/stores/ride.svelte.ts';
-	import { reportTimer } from '#lib/usability.ts';
+	import { reportTimer, UNDO_MS } from '#lib/usability.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import type { BikeParking, LngLat, Place, Route } from '#lib/types.ts';
 
@@ -996,7 +996,7 @@
 		obstruction = null;
 		// Your own report, kept: now the usual confirmation with a chance to undo.
 		if (h && justReported) {
-			toast.show('Reported. Other riders will see this.', 8000, {
+			toast.show('Reported. Other riders will see this.', UNDO_MS, {
 				label: 'Undo',
 				onclick: () => undoReported(h)
 			});
@@ -1058,7 +1058,7 @@
 			if (navSettings.simulate && mapView.navigating) location.startMock(detour.coordinates);
 			toast.show(
 				`Rerouted around the ${kindNoun(h.kind)} · ${formatDistance(detour.distance)} to ${route.to.name}`,
-				justReported ? 8000 : 3000,
+				justReported ? UNDO_MS : 3000,
 				justReported ? { label: 'Undo report', onclick: () => undoReported(h) } : null
 			);
 		} catch (e) {

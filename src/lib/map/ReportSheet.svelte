@@ -23,7 +23,7 @@
 	import { network } from '#lib/stores/network.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import type { LngLat } from '#lib/types.ts';
-	import { reportTimer } from '#lib/usability.ts';
+	import { reportTimer, UNDO_MS } from '#lib/usability.ts';
 
 	interface Props {
 		open?: boolean;
@@ -168,7 +168,7 @@
 			setTimeout(() => {
 				if (hazards.justReported?.id !== id) return;
 				hazards.justReported = null;
-				toast.show('Reported. Other riders will see this.', 8000, {
+				toast.show('Reported. Other riders will see this.', UNDO_MS, {
 					label: 'Undo',
 					onclick: () => undo(id)
 				});

@@ -14,6 +14,16 @@ import { supabase } from '#lib/supabase.ts';
  * Only a report sent in this visit, after tapping Report, is timed. Opening the
  * sheet and closing it without sending starts the clock again next time.
  */
+/**
+ * TEMPORARY (usability study): which way of removing a report participants get.
+ *   1 = old UI: Undo on the "Reported" message for 5 s, else Profile → Reported hazards
+ *   2 = new UI: Undo for 8 s, else tap your pin → Remove my report
+ * Saved with each timing (ui_version, supabase/22_study_v1.sql).
+ */
+export const STUDY_UI: 1 | 2 = 1;
+/** how long the "Reported" message and its Undo stay up (ms) */
+export const UNDO_MS = STUDY_UI === 1 ? 5000 : 8000;
+
 interface Pending {
 	openedAt: number;
 	sentAt?: number;
@@ -41,7 +51,7 @@ export const reportTimer = {
 	},
 
 	/** The report was taken back: save how long the whole thing took. */
-	async undone(hazardId: string, via: 'toast' | 'reroute card' | 'pin card') {
+	async undone(hazardId: string, via: 'toast' | 'reroute card' | 'pin card' | 'profile page') {
 		const p = pending;
 		if (!p?.sentAt || p.hazardId !== hazardId || !supabase) return;
 		pending = null;
@@ -57,6 +67,7 @@ export const reportTimer = {
 			undo_ms: now - p.sentAt,
 			total_ms: now - p.openedAt,
 			started_at: new Date(p.openedAt).toISOString(),
+			ui_version: STUDY_UI,
 			...ids
 		});
 		if (error) console.error('Timing not saved:', error.message);
