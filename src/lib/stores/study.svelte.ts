@@ -1,5 +1,5 @@
 /** from the Prolific study (Study → Completion paths); change it here if the study changes */
-const COMPLETION_CODE = 'CJBQ7SD5';
+const COMPLETION_CODE = 'CEN6N4Q4';
 
 /**
  * A Prolific participant. Prolific opens the app with their IDs in the link
