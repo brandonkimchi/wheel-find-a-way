@@ -117,7 +117,9 @@
 			mapView.route = null;
 			return;
 		}
-		mapView.setRoute(toMapRoute(picked), true);
+		// untrack: setRoute bumps the map's fit counter, and reading that here would
+		// make this effect run itself again without end (the page crashed with a 500)
+		untrack(() => mapView.setRoute(toMapRoute(picked), true));
 		tick().then(() =>
 			document
 				.querySelector(`[data-route="${picked.id}"]`)
