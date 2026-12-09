@@ -12,7 +12,7 @@ class NotificationStore {
 
 	/** Re-count, unless we did recently (pass force after opening the bell). */
 	async check(force = false) {
-		if (!supabase || !auth.user) {
+		if (!supabase || !auth.member) {
 			this.unread = 0;
 			return;
 		}

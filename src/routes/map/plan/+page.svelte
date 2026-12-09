@@ -147,7 +147,7 @@
 
 	async function save() {
 		if (!route) return;
-		if (!auth.user) {
+		if (!auth.member) {
 			toast.show('Log in to save routes');
 			return goto(resolve('/login'));
 		}

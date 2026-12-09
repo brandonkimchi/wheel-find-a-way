@@ -86,8 +86,9 @@ function db() {
 }
 
 function me() {
-	if (!auth.user) throw new Error('Not logged in');
-	return auth.user.id;
+	const id = auth.memberId;
+	if (!id) throw new Error('Not logged in');
+	return id;
 }
 
 /**
@@ -148,7 +149,7 @@ export async function listBookmarked(): Promise<SavedRoute[]> {
 }
 
 export async function bookmarkIds(): Promise<Set<string>> {
-	if (!auth.user) return new Set();
+	if (!auth.member) return new Set();
 	const { data, error } = await db().from('saved_routes').select('route_id').eq('user_id', me());
 	if (error) throw error;
 	return new Set(data.map((r) => r.route_id as string));

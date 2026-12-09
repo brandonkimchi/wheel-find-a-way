@@ -39,7 +39,7 @@
 	}
 
 	$effect(() => {
-		if (routeId && auth.user) load();
+		if (routeId && auth.member) load();
 	});
 
 	async function save() {

@@ -129,7 +129,7 @@ export async function saveRecording(ride: RecordedRide): Promise<string | null> 
 		toast.show('Ride too short to save');
 		return null;
 	}
-	if (!auth.user) {
+	if (!auth.member) {
 		toast.show('Log in to save your rides', 3000);
 		return null;
 	}

@@ -20,8 +20,9 @@ function db() {
 }
 
 function me() {
-	if (!auth.user) throw new Error('Not logged in');
-	return auth.user.id;
+	const id = auth.memberId;
+	if (!id) throw new Error('Not logged in');
+	return id;
 }
 
 /** One person's profile, or null if there's no such account. */

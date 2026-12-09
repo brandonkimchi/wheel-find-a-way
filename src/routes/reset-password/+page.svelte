@@ -44,7 +44,7 @@
 
 {#if !supabase}
 	<p class="note">Accounts are not set up yet.</p>
-{:else if linkError || (auth.ready && !auth.user)}
+{:else if linkError || (auth.ready && !auth.member)}
 	<div class="note">
 		<h2>Link not valid</h2>
 		<p>

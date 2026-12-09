@@ -28,6 +28,38 @@ class AuthState {
 		});
 	}
 
+	/**
+	 * Logged in with an account. A guest who reports a hazard gets an invisible guest
+	 * session (ensureRider) so the report is theirs to undo, but everywhere else the
+	 * app still treats them as a guest: no feed, no profile, rides not saved.
+	 */
+	get member(): boolean {
+		return !!this.user && !this.user.is_anonymous;
+	}
+
+	/** the member's user id, or null for a guest (with or without a guest session) */
+	get memberId(): string | null {
+		return this.member ? (this.user?.id ?? null) : null;
+	}
+
+	/**
+	 * Make sure there's someone to file a report as: the member, or else a guest
+	 * session made on the spot (Supabase anonymous sign-in; it must be switched on
+	 * under Authentication → Sign In / Providers). Returns the user id.
+	 */
+	async ensureRider(): Promise<string> {
+		if (this.user) return this.user.id;
+		if (!supabase) throw new Error('No database configured');
+		const suffix = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
+		// profiles need a username (supabase/schema.sql); guests get guest_ + random
+		const { data, error } = await supabase.auth.signInAnonymously({
+			options: { data: { username: `guest_${suffix}` } }
+		});
+		if (error || !data.user) throw error ?? new Error('Guest sign-in failed');
+		this.user = data.user;
+		return data.user.id;
+	}
+
 	async loadProfile() {
 		if (!supabase || !this.user) {
 			this.profile = null;

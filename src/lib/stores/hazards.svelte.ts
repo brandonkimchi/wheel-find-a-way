@@ -29,7 +29,7 @@ class HazardStore {
 	 */
 	async load(view: [LngLat, LngLat], force = false) {
 		if (!supabase) return;
-		const who = auth.user?.id ?? null;
+		const who = auth.memberId; // a guest's answers aren't saved, so there are none to load
 		const sameRider = this.#answeredFor === who;
 		const fresh = Date.now() - this.#loadedAt < 60_000;
 		if (!force && sameRider && fresh && this.#lastBox && contains(this.#lastBox, view)) return;

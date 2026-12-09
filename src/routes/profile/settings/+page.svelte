@@ -28,7 +28,7 @@
 	let nameError = $state<string | null>(null);
 
 	$effect(() => {
-		if (supabase && auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
+		if (supabase && auth.ready && !auth.member) goto(resolve('/login'), { replaceState: true });
 	});
 
 	// start the field from the current username once it has loaded
@@ -145,7 +145,7 @@
 		</button>
 	</div>
 
-	{#if auth.user}
+	{#if auth.member}
 		<div class="scroll">
 			<section>
 				<h3>Profile photo</h3>
@@ -254,7 +254,7 @@
 
 			<section>
 				<h3>Account</h3>
-				<p class="email">Signed in as <strong>{auth.user.email}</strong></p>
+				<p class="email">Signed in as <strong>{auth.user?.email}</strong></p>
 				<button type="button" class="logout" onclick={logOut}>
 					<LogOut size={18} /> Log out
 				</button>

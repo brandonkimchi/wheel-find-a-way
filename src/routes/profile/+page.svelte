@@ -19,7 +19,7 @@
 
 	// Not signed in → send to the login screen.
 	$effect(() => {
-		if (supabase && auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
+		if (supabase && auth.ready && !auth.member) goto(resolve('/login'), { replaceState: true });
 	});
 
 	const menu = [
@@ -48,7 +48,7 @@
 		<h2>Accounts aren't set up yet</h2>
 		<p>Add the Supabase keys to the environment to enable login.</p>
 	</div>
-{:else if auth.user}
+{:else if auth.member}
 	<div class="profile">
 		<header class="me">
 			<button

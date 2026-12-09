@@ -56,7 +56,7 @@
 	}
 
 	$effect(() => {
-		if (!auth.user) return;
+		if (!auth.member) return;
 		void attempt; // reload on "Try again"
 		const current = tab;
 		routes = null;
@@ -147,7 +147,7 @@
 
 	{#if !supabase}
 		<p class="empty">Accounts aren't set up yet.</p>
-	{:else if auth.ready && !auth.user}
+	{:else if auth.ready && !auth.member}
 		<p class="empty"><a href={resolve('/login')}>Log in</a> to find routes to follow.</p>
 	{:else}
 		<div class="tabs"><PillTabs tabs={TABS} bind:value={tab} /></div>

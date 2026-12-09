@@ -7,8 +7,6 @@
 	// was or how bad, and a photo lets other riders check it for themselves.
 	// The report is pinned where the rider is (or the map centre without GPS).
 	import { Camera, X } from '@lucide/svelte';
-	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import {
 		deleteHazard,
 		DESCRIPTION_MAX,
@@ -25,6 +23,7 @@
 	import { network } from '#lib/stores/network.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import type { LngLat } from '#lib/types.ts';
+	import { reportTimer } from '#lib/usability.ts';
 
 	interface Props {
 		open?: boolean;
@@ -58,6 +57,8 @@
 			cause instanceof Error
 				? cause.message
 				: String((cause as { message?: string })?.message ?? '');
+		if (step === 'guest')
+			return "Couldn't start reporting. Check your signal and tap Report again.";
 		if (step === 'photo') return "Couldn't read that photo. Retake it and try again.";
 		if (step === 'upload') {
 			return 'The photo didn’t upload — the signal may be weak. Tap Report to try again.';
@@ -105,6 +106,7 @@
 	}
 
 	function close() {
+		if (open) reportTimer.cancelled();
 		open = false;
 		kind = null;
 		description = '';
@@ -112,13 +114,9 @@
 		failure = null;
 	}
 
+	// Anyone can report, logged in or not: a guest gets a guest session when they
+	// send (auth.ensureRider), so the report is theirs and Undo works for them too.
 	function pick(k: HazardKind) {
-		if (!auth.user) {
-			close();
-			toast.show('Log in to report hazards');
-			goto(resolve('/login'));
-			return;
-		}
 		kind = k;
 	}
 
@@ -134,6 +132,11 @@
 			// close() clears the form, so keep what was sent before calling it
 			const sentKind = kind;
 			const sentDescription = description.trim();
+			try {
+				await auth.ensureRider();
+			} catch (e) {
+				throw new ReportError('guest', e);
+			}
 			const { id, photo_url } = await reportHazard(
 				sentKind,
 				sentDescription,
@@ -142,6 +145,7 @@
 				(s) => (step = s)
 			);
 			const now = new Date().toISOString();
+			reportTimer.sent(id, sentKind);
 			close();
 			hazards.reported({
 				id,
@@ -185,6 +189,7 @@
 			await deleteHazard(id);
 			hazards.withdrawn(id);
 			toast.show('Report removed');
+			reportTimer.undone(id, 'toast');
 		} catch (e) {
 			console.error('Undo failed:', e);
 			toast.show('Could not remove the report — delete it under Profile → Reported hazards', 4000);
