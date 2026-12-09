@@ -23,7 +23,7 @@
 	import { network } from '#lib/stores/network.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import type { LngLat } from '#lib/types.ts';
-	import { reportTimer, UNDO_MS } from '#lib/usability.ts';
+	import { reportTimer } from '#lib/usability.ts';
 
 	interface Props {
 		open?: boolean;
@@ -123,7 +123,7 @@
 	async function send() {
 		const where = at();
 		if (!kind) return;
-		// TEMPORARY (usability study): the photo is optional
+		if (!photo) return toast.show('Take a photo of it first');
 		if (!described) return toast.show('Add a short description first');
 		if (!where) return toast.show('Waiting for your location…');
 		sending = true;
@@ -168,7 +168,7 @@
 			setTimeout(() => {
 				if (hazards.justReported?.id !== id) return;
 				hazards.justReported = null;
-				toast.show('Reported. Other riders will see this.', UNDO_MS, {
+				toast.show('Reported. Other riders will see this.', 8000, {
 					label: 'Undo',
 					onclick: () => undo(id)
 				});
@@ -234,7 +234,7 @@
 					<span class="retake"><Camera size={16} /> Retake</span>
 				{:else}
 					<Camera size={28} />
-					<span>Take a photo <small>(optional)</small></span>
+					<span>Take a photo <small>(required)</small></span>
 				{/if}
 			</label>
 			<div class="desc-head">
@@ -264,15 +264,26 @@
 				rows="2"
 				disabled={sending}
 				bind:value={description}></textarea>
-			{#if !failure && !sending && !described}
+			{#if !failure && !sending && (!photo || !described)}
 				<!-- why Report is greyed out -->
-				<p class="needed">Add a short description — a quick phrase above is enough.</p>
+				<p class="needed">
+					{!photo && !described
+						? 'Take a photo and add a short description to report it.'
+						: !photo
+							? 'Take a photo to report it.'
+							: 'Add a short description — a quick phrase above is enough.'}
+				</p>
 			{/if}
 			{#if failure}
 				<p class="failure" role="alert">{failure}</p>
 			{/if}
 			<div class="buttons">
-				<button type="button" class="btn primary" disabled={sending || !described} onclick={send}>
+				<button
+					type="button"
+					class="btn primary"
+					disabled={sending || !photo || !described}
+					onclick={send}
+				>
 					{#if !sending}
 						{failure ? 'Try again' : 'Report'}
 					{:else if step === 'save'}

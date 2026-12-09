@@ -8,10 +8,8 @@
 	import HazardPhoto from '#lib/components/HazardPhoto.svelte';
 	import LoadError from '#lib/components/LoadError.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
-	import { reportTimer, STUDY_UI } from '#lib/usability.ts';
 
 	let list = $state<Hazard[] | null>(null);
 	/** the report whose description is being edited */
@@ -20,22 +18,15 @@
 	/** bumped by "Try again" to load again */
 	let attempt = $state(0);
 
-	// TEMPORARY (study v1, old UI): guests can open this page too, since it's the
-	// only place to remove a report once the Undo message has gone.
-	const guestAllowed = STUDY_UI === 1;
-
 	$effect(() => {
-		if (supabase && auth.ready && !auth.member && !guestAllowed)
-			goto(resolve('/login'), { replaceState: true });
+		if (supabase && auth.ready && !auth.member) goto(resolve('/login'), { replaceState: true });
 	});
 
 	$effect(() => {
-		if (!auth.member && !guestAllowed) return;
-		if (!auth.ready) return;
+		if (!auth.member) return;
 		void attempt; // reload on "Try again"
 		failed = false;
-		// a guest who hasn't reported anything has no session yet, so nothing to list
-		(auth.user ? myHazards() : Promise.resolve([]))
+		myHazards()
 			.then((r) => (list = r))
 			.catch((e) => {
 				console.error('Reports failed to load:', e);
@@ -56,8 +47,6 @@
 		try {
 			await deleteHazard(h.id);
 			list = list?.filter((x) => x.id !== h.id) ?? null;
-			hazards.withdrawn(h.id);
-			reportTimer.undone(h.id, 'profile page');
 		} catch (e) {
 			console.error('Delete failed:', e);
 			toast.show('Could not delete the report');
