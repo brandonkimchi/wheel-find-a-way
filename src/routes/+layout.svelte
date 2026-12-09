@@ -2,6 +2,7 @@
 	import '#lib/styles/app.css';
 	import AppHeader from '#lib/components/AppHeader.svelte';
 	import OfflineBanner from '#lib/components/OfflineBanner.svelte';
+	import StudyCard from '#lib/components/StudyCard.svelte';
 	import TabBar from '#lib/components/TabBar.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import { beforeNavigate } from '$app/navigation';
@@ -58,6 +59,7 @@
 		{@render children()}
 	</main>
 	<TabBar />
+	<StudyCard />
 	<Toast />
 </div>
 

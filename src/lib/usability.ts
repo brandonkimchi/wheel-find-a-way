@@ -1,3 +1,4 @@
+import { study } from '#lib/stores/study.svelte.ts';
 import { supabase } from '#lib/supabase.ts';
 
 /**
@@ -52,8 +53,11 @@ export const reportTimer = {
 			report_ms: p.sentAt - p.openedAt,
 			undo_ms: now - p.sentAt,
 			total_ms: now - p.openedAt,
-			started_at: new Date(p.openedAt).toISOString()
+			started_at: new Date(p.openedAt).toISOString(),
+			...study.ids
 		});
 		if (error) console.error('Timing not saved:', error.message);
+		// even if saving failed: a participant must never be stuck without their code
+		study.finished();
 	}
 };
