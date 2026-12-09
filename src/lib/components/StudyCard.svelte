@@ -18,17 +18,26 @@
 	<section class="study" class:done={!!seconds} aria-label="Study task">
 		{#if seconds}
 			<h2>Task complete, thank you!</h2>
-			<p class="small">Your time</p>
-			<p class="time"><Timer size={28} /> {seconds} s</p>
-			<p class="small">
-				Please screenshot this or write it down. Participant
-				<b class="pid">{study.participant.pid}</b>
-			</p>
+			<div class="results">
+				<div>
+					<p class="small">Participant</p>
+					<p class="big">{study.participant.pid}</p>
+				</div>
+				<div>
+					<p class="small">Your time</p>
+					<p class="big"><Timer size={24} /> {seconds} s</p>
+				</div>
+			</div>
+			<p class="small">Please enter your participant number and time in the form.</p>
 			<button type="button" class="secondary" onclick={() => study.again()}>Start again</button>
 		{:else}
 			<button type="button" class="head" onclick={() => (hidden = !hidden)}>
 				<ClipboardList size={18} />
-				<h2>Your task</h2>
+				<h2>
+					Your task
+					{#if study.participant.pid}<span class="you">· Participant {study.participant.pid}</span
+						>{/if}
+				</h2>
 				{#if hidden}<ChevronDown size={18} />{:else}<ChevronUp size={18} />{/if}
 			</button>
 			{#if !hidden}
@@ -100,22 +109,35 @@
 		color: var(--text-muted);
 		font-size: var(--fs-sm);
 	}
-	.pid {
+	.you {
+		color: var(--accent);
 		white-space: nowrap;
 	}
-	.time {
-		display: flex;
-		align-items: center;
-		justify-content: center;
+	/* participant number and time side by side, big enough to copy into the form */
+	.results {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
 		gap: var(--sp-2);
-		margin: 0;
+	}
+	.results > div {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 2px;
 		padding: var(--sp-2);
 		border-radius: var(--radius);
 		background: var(--surface-2);
+	}
+	.big {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-1);
+		margin: 0;
 		color: var(--text);
 		font-size: var(--fs-xl);
 		font-weight: 800;
 		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 	.primary,
 	.secondary {
