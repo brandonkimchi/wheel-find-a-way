@@ -46,6 +46,9 @@ export const reportTimer = {
 		if (!p?.sentAt || p.hazardId !== hazardId || !supabase) return;
 		pending = null;
 		const now = Date.now();
+		const ids = study.ids;
+		// show the participant their time straight away, before it's saved
+		study.finished(now - p.openedAt);
 		const { error } = await supabase.from('task_timings').insert({
 			task: 'report_then_undo',
 			hazard_kind: p.kind,
@@ -54,10 +57,8 @@ export const reportTimer = {
 			undo_ms: now - p.sentAt,
 			total_ms: now - p.openedAt,
 			started_at: new Date(p.openedAt).toISOString(),
-			...study.ids
+			...ids
 		});
 		if (error) console.error('Timing not saved:', error.message);
-		// even if saving failed: a participant must never be stuck without their code
-		study.finished();
 	}
 };
