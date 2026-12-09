@@ -7,9 +7,18 @@
 	import { page } from '$app/state';
 	import { study } from '#lib/stores/study.svelte.ts';
 
-	let hidden = $state(false);
 	let copied = $state(false);
 	const onMap = $derived(page.url.pathname.startsWith('/map'));
+	// On the map the task is open at the top. Anywhere else (Profile → Reported
+	// hazards in the old UI) it would cover what the participant needs to tap, so
+	// there it's a closed bar above the tab bar that they can open to reread.
+	let hiddenOnMap = $state(false);
+	let hiddenElsewhere = $state(true);
+	const hidden = $derived(onMap ? hiddenOnMap : hiddenElsewhere);
+	function toggle() {
+		if (onMap) hiddenOnMap = !hiddenOnMap;
+		else hiddenElsewhere = !hiddenElsewhere;
+	}
 
 	async function copy() {
 		try {
@@ -22,17 +31,21 @@
 </script>
 
 {#if study.participant}
-	<section class="study" class:done={study.participant.done} aria-label="Study task">
+	<section
+		class="study"
+		class:done={study.participant.done}
+		class:docked={!onMap && !study.participant.done}
+		aria-label="Study task"
+	>
 		{#if study.participant.done}
 			<h2>Task complete, thank you!</h2>
 			<p class="small">Your completion code:</p>
 			<button type="button" class="code" onclick={copy}>{study.code}</button>
 			{#if copied}<p class="small">Copied</p>{/if}
-			<p class="small">
-				Enter this code on CloudResearch Connect to finish. Tap the code to copy it.
-			</p>
+			<p class="small">Tap the button to finish, or enter this code on CloudResearch Connect.</p>
+			<a class="primary" href={study.returnUrl}>Return to CloudResearch Connect</a>
 		{:else}
-			<button type="button" class="head" onclick={() => (hidden = !hidden)}>
+			<button type="button" class="head" onclick={toggle}>
 				<ClipboardList size={18} />
 				<h2>Your task</h2>
 				{#if hidden}<ChevronDown size={18} />{:else}<ChevronUp size={18} />{/if}
@@ -68,6 +81,10 @@
 		border-radius: var(--radius-lg);
 		background: var(--surface);
 		box-shadow: var(--shadow);
+	}
+	.study.docked {
+		top: auto;
+		bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-2));
 	}
 	.study.done {
 		z-index: 40;

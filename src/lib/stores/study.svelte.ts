@@ -1,5 +1,5 @@
 /** from the CloudResearch Connect project; change it here if the study changes */
-const COMPLETION_CODE = 'A1749729F2';
+const COMPLETION_CODE = 'A1EC128DA5';
 
 /**
  * A study participant. CloudResearch Connect opens the app with their IDs in the
@@ -57,6 +57,8 @@ class StudyState {
 	}
 
 	readonly code = COMPLETION_CODE;
+	/** where "Return to CloudResearch Connect" goes: marks the participant as complete */
+	readonly returnUrl = `https://connect.cloudresearch.com/participant/project/${COMPLETION_CODE}/complete`;
 
 	/** the task was done and its timing saved */
 	finished() {
