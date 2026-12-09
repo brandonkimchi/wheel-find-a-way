@@ -2,10 +2,9 @@
  * A study participant: someone who opened the app through a study link,
  *   /map?study          (an ID is made up for them, e.g. P-4k2x)
  *   /map?study=P07      (you choose their ID)
- * or a Prolific link (?PROLIFIC_PID=…). It's kept in the browser so it survives
- * moving between screens. The study card (StudyCard.svelte) shows the task, then
+ * It's kept in the browser so it survives moving between screens. The study card (StudyCard.svelte) shows the task, then
  * how long it took; the time is also saved to task_timings (src/lib/usability.ts),
- * with the participant ID in its prolific_pid column.
+ * with the participant ID in its participant_id column.
  */
 interface Participant {
 	pid: string;
@@ -23,8 +22,7 @@ function newId(): string {
 
 function fromLink(): Participant | null {
 	const q = new URLSearchParams(window.location.search);
-	// PROLIFIPID too: a typo'd parameter name in the Prolific study settings
-	const given = q.get('PROLIFIC_PID') ?? q.get('PROLIFIPID') ?? q.get('study');
+	const given = q.get('study');
 	if (given === null) return null;
 	const pid = given.trim();
 	return pid ? { pid, auto: false, ms: null } : { pid: newId(), auto: true, ms: null };
@@ -53,7 +51,7 @@ class StudyState {
 
 	/** columns for task_timings (empty for anyone not in the study) */
 	get ids() {
-		return this.participant ? { prolific_pid: this.participant.pid } : {};
+		return this.participant ? { participant_id: this.participant.pid } : {};
 	}
 
 	/** the task is done: show how long it took */
