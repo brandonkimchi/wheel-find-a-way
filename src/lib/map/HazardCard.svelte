@@ -1,13 +1,16 @@
 <script lang="ts">
 	// What you see when you tap a hazard pin: the reporter's photo, the type,
 	// their description, and how fresh the report is.
-	import { Pencil, X } from '@lucide/svelte';
+	import { Pencil, Trash2, X } from '@lucide/svelte';
 	import HazardBadge from '#lib/components/HazardBadge.svelte';
 	import HazardDescriptionEdit from '#lib/components/HazardDescriptionEdit.svelte';
 	import HazardPhoto from '#lib/components/HazardPhoto.svelte';
 	import { CLEARABLE_KINDS } from '#lib/hazardPasses.ts';
-	import { kindInfo, type Hazard } from '#lib/services/hazards.ts';
+	import { deleteHazard, kindInfo, type Hazard } from '#lib/services/hazards.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { hazards } from '#lib/stores/hazards.svelte.ts';
+	import { toast } from '#lib/stores/toast.svelte.ts';
+	import { reportTimer } from '#lib/usability.ts';
 
 	let { hazard, onclose }: { hazard: Hazard; onclose: () => void } = $props();
 
@@ -16,6 +19,27 @@
 	let editing = $state(false);
 	/** the description as saved here, so an edit shows straight away */
 	let said = $derived(hazard.description);
+	let removing = $state(false);
+
+	/**
+	 * Take back your own report from its pin: the way to undo once the toast's Undo
+	 * has gone (and the only one for a guest, who has no Profile → Reported hazards).
+	 */
+	async function remove() {
+		removing = true;
+		try {
+			await deleteHazard(hazard.id);
+			hazards.withdrawn(hazard.id);
+			toast.show('Report removed');
+			reportTimer.undone(hazard.id, 'pin card');
+			onclose();
+		} catch (e) {
+			console.error('Remove failed:', e);
+			toast.show("Couldn't remove the report. Check your signal and try again", 3500);
+		} finally {
+			removing = false;
+		}
+	}
 
 	function ago(iso: string) {
 		const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
@@ -54,6 +78,10 @@
 			<button type="button" class="edit-btn" onclick={() => (editing = true)}>
 				<Pencil size={15} />
 				{said ? 'Edit description' : 'Add a description'}
+			</button>
+			<button type="button" class="remove-btn" disabled={removing} onclick={remove}>
+				<Trash2 size={15} />
+				{removing ? 'Removing…' : 'Remove my report'}
 			</button>
 		{/if}
 	{/if}
@@ -132,6 +160,24 @@
 		font-size: var(--fs-sm);
 		font-weight: 700;
 		cursor: pointer;
+	}
+	.remove-btn {
+		align-self: flex-start;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: var(--sp-1) 0;
+		border: none;
+		background: none;
+		color: var(--danger);
+		font: inherit;
+		font-size: var(--fs-sm);
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.remove-btn:disabled {
+		opacity: 0.6;
+		cursor: default;
 	}
 	.meta {
 		margin: 0;

@@ -45,7 +45,7 @@
 
 	// Load once we know who's logged in (the feed is for signed-in users), and on tab change.
 	$effect(() => {
-		if (!auth.user) return;
+		if (!auth.member) return;
 		void attempt; // reload on "Try again"
 		const current = tab;
 		try {
@@ -68,14 +68,14 @@
 	});
 </script>
 
-{#if auth.user}
+{#if auth.member}
 	<PillTabs tabs={TABS} bind:value={tab} />
 {/if}
 
 <div class="feed">
 	{#if !supabase}
 		<p class="empty">Accounts aren't set up yet.</p>
-	{:else if auth.ready && !auth.user}
+	{:else if auth.ready && !auth.member}
 		<p class="empty">
 			<a href={resolve('/login')}>Log in</a> to see routes shared by the community.
 		</p>
@@ -87,7 +87,8 @@
 				No shared routes from people you follow yet.
 				<a href={resolve('/profile/friends')}>Find people to follow</a>
 			{:else}
-				No shared routes yet. Record a ride or plan a route, then choose “Community” under “Who can see this route”.
+				No shared routes yet. Record a ride or plan a route, then choose “Community” under “Who can
+				see this route”.
 			{/if}
 		</p>
 	{:else if routes}

@@ -81,6 +81,7 @@
 	import { PassWatcher } from '#lib/hazardPasses.ts';
 	import { mapView } from '#lib/stores/mapView.svelte.ts';
 	import { ride, saveRecording } from '#lib/stores/ride.svelte.ts';
+	import { reportTimer } from '#lib/usability.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import type { BikeParking, LngLat, Place, Route } from '#lib/types.ts';
 
@@ -698,7 +699,7 @@
 	const passes = new PassWatcher();
 	/** only real rides count: never a simulated one, never without GPS */
 	const realRide = $derived(
-		mapView.navigating && location.mode === 'gps' && !navSettings.simulate && !!auth.user
+		mapView.navigating && location.mode === 'gps' && !navSettings.simulate && !!auth.member
 	);
 
 	$effect(() => {
@@ -726,7 +727,7 @@
 		}
 		// A guest's answer still steers their own ride (Yes → offer to reroute), but
 		// only logged-in riders' answers are saved and count toward clearing a report.
-		if (!auth.user) return;
+		if (!auth.member) return;
 		try {
 			await answerHazard(h.id, stillThere);
 			// "No" may take it off the map
@@ -747,7 +748,7 @@
 		if (ride.recording) return;
 		ride.start();
 		toast.show(
-			auth.user ? 'Recording your ride' : 'Recording. Log in before you finish to save it',
+			auth.member ? 'Recording your ride' : 'Recording. Log in before you finish to save it',
 			3000
 		);
 	}
@@ -1008,6 +1009,7 @@
 			await deleteHazard(h.id);
 			hazards.withdrawn(h.id);
 			toast.show('Report removed');
+			reportTimer.undone(h.id, 'reroute card');
 		} catch (e) {
 			console.error('Undo failed:', e);
 			toast.show('Could not remove the report — delete it under Profile → Reported hazards', 4000);
@@ -1227,7 +1229,7 @@
 			<small>
 				{#if ride.recording}
 					Your recording carries on while you navigate
-				{:else if auth.user}
+				{:else if auth.member}
 					Saved to your Recorded rides when you finish
 				{:else}
 					Log in before you finish to save it
@@ -1831,7 +1833,7 @@
 						<li class="empty">
 							{query.trim()
 								? `No recent places match “${query.trim()}”`
-								: auth.user
+								: auth.member
 									? 'Places you navigate to will show up here.'
 									: 'Log in to keep your recent places.'}
 						</li>

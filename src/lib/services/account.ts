@@ -13,8 +13,9 @@ function db() {
 }
 
 function me() {
-	if (!auth.user) throw new Error('Not logged in');
-	return auth.user.id;
+	const id = auth.memberId;
+	if (!id) throw new Error('Not logged in');
+	return id;
 }
 
 /** Change your username. Throws 'taken' if someone else has it. */

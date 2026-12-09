@@ -195,7 +195,7 @@ export async function myHazards(): Promise<Hazard[]> {
 
 /** Ids of hazards you've already answered "Is it still there?" for. */
 export async function answeredIds(): Promise<Set<string>> {
-	if (!auth.user) return new Set();
+	if (!auth.member) return new Set();
 	const { data, error } = await db().from('hazard_votes').select('hazard_id').eq('user_id', me());
 	if (error) throw error;
 	return new Set(data.map((r) => r.hazard_id as string));
@@ -227,7 +227,7 @@ async function shrinkPhoto(file: File): Promise<Blob> {
 const photoPath = (url: string) => url.split(`/${PHOTO_BUCKET}/`)[1];
 
 /** Which step of sending a report failed, so the rider can be told what to do. */
-export type ReportStep = 'photo' | 'upload' | 'save';
+export type ReportStep = 'guest' | 'photo' | 'upload' | 'save';
 
 export class ReportError extends Error {
 	constructor(

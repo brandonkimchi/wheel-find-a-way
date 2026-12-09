@@ -52,7 +52,7 @@ function db() {
 
 /** Remember that you navigated somewhere (no-op when logged out). */
 export async function recordVisit(place: Place, route?: { distance: number; duration: number }) {
-	if (!supabase || !auth.user) return;
+	if (!supabase || !auth.member) return;
 	const { error } = await db()
 		.from('place_visits')
 		.insert({
@@ -67,18 +67,20 @@ export async function recordVisit(place: Place, route?: { distance: number; dura
 
 /** Forget every place you've navigated to (empties Recent). */
 export async function clearRecentPlaces() {
-	if (!supabase || !auth.user) return;
-	const { error } = await db().from('place_visits').delete().eq('user_id', auth.user.id);
+	const me = auth.memberId;
+	if (!supabase || !me) return;
+	const { error } = await db().from('place_visits').delete().eq('user_id', me);
 	if (error) throw error;
 }
 
 /** Your most recent distinct destinations, newest first. */
 export async function recentPlaces(limit = 8): Promise<RecentPlace[]> {
-	if (!supabase || !auth.user) return [];
+	const me = auth.memberId;
+	if (!supabase || !me) return [];
 	const { data, error } = await db()
 		.from('place_visits')
 		.select('name, lng, lat, distance_m, duration_s')
-		.eq('user_id', auth.user.id)
+		.eq('user_id', me)
 		.order('created_at', { ascending: false })
 		.limit(50);
 	if (error) throw error;
@@ -105,7 +107,7 @@ export async function recentPlaces(limit = 8): Promise<RecentPlace[]> {
  */
 export async function popularSpots(at: LngLat): Promise<PopularSpot[]> {
 	let community: PopularSpot[] = [];
-	if (supabase && auth.user) {
+	if (supabase && auth.member) {
 		const { data, error } = await db().rpc('popular_places', { at_lng: at[0], at_lat: at[1] });
 		if (error) console.error('Popular places failed to load:', error);
 		community = ((data ?? []) as { name: string; lng: number; lat: number; riders: number }[]).map(

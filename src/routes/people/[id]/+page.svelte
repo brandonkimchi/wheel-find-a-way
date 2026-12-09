@@ -30,14 +30,14 @@
 	let busy = $state(false);
 
 	$effect(() => {
-		if (supabase && auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
+		if (supabase && auth.ready && !auth.member) goto(resolve('/login'), { replaceState: true });
 	});
 
 	$effect(() => {
 		const id = page.params.id ?? '';
-		if (!auth.user) return;
+		if (!auth.member) return;
 		// your own profile has its own page
-		if (id === auth.user.id) {
+		if (id === auth.memberId) {
 			goto(resolve('/profile'), { replaceState: true });
 			return;
 		}

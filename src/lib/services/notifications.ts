@@ -31,8 +31,9 @@ function db() {
 }
 
 function me() {
-	if (!auth.user) throw new Error('Not logged in');
-	return auth.user.id;
+	const id = auth.memberId;
+	if (!id) throw new Error('Not logged in');
+	return id;
 }
 
 const since = () => new Date(Date.now() - DAYS * 86_400_000).toISOString();

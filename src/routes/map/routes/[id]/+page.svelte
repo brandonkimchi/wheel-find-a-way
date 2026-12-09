@@ -60,7 +60,7 @@
 
 	$effect(() => {
 		const id = page.params.id;
-		if (!auth.user || !id) return;
+		if (!auth.member || !id) return;
 		void attempt; // reload on "Try again"
 		failed = false;
 		missing = false;
@@ -81,7 +81,7 @@
 	});
 
 	$effect(() => {
-		if (auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
+		if (auth.ready && !auth.member) goto(resolve('/login'), { replaceState: true });
 	});
 
 	onDestroy(() => mapView.clear());

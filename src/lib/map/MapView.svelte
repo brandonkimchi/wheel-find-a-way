@@ -26,6 +26,7 @@
 	import { Compass, Crosshair, Navigation, TriangleAlert } from '@lucide/svelte';
 	import HazardCard from './HazardCard.svelte';
 	import ReportSheet from './ReportSheet.svelte';
+	import { reportTimer } from '#lib/usability.ts';
 	import { basemapStyle, PMTILES_URL } from './basemap.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { location } from '#lib/stores/location.svelte.ts';
@@ -813,7 +814,10 @@
 		class:pinned={reportPinned}
 		style={reportPinned ? undefined : `bottom: ${controlsBottom}`}
 		type="button"
-		onclick={() => (reportOpen = true)}
+		onclick={() => {
+			reportTimer.opened();
+			reportOpen = true;
+		}}
 	>
 		<TriangleAlert size={18} />
 		Report

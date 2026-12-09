@@ -29,7 +29,7 @@ class BookmarkStore {
 
 	/** Save or unsave a route. */
 	async toggle(id: string) {
-		if (!auth.user) return toast.show('Log in to save routes');
+		if (!auth.member) return toast.show('Log in to save routes');
 		const on = !this.ids.has(id);
 		// update straight away; undo if the server says no
 		this.ids = new Set(on ? [...this.ids, id] : [...this.ids].filter((x) => x !== id));

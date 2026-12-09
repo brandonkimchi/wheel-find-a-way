@@ -9,14 +9,14 @@
 	// Re-count unread notifications as you move around the app (throttled in the store).
 	$effect(() => {
 		void page.url.pathname;
-		if (auth.user) notifications.check();
+		if (auth.member) notifications.check();
 	});
 </script>
 
 <header class="header">
 	<a href={resolve('/')} class="home" aria-label="WheelFindAWay home"><Logo height={22} /></a>
 
-	{#if auth.user}
+	{#if auth.member}
 		<a
 			href={resolve('/notifications')}
 			class="bell"

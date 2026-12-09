@@ -16,11 +16,11 @@
 	let attempt = $state(0);
 
 	$effect(() => {
-		if (supabase && auth.ready && !auth.user) goto(resolve('/login'), { replaceState: true });
+		if (supabase && auth.ready && !auth.member) goto(resolve('/login'), { replaceState: true });
 	});
 
 	$effect(() => {
-		if (!auth.user) return;
+		if (!auth.member) return;
 		void attempt; // reload on "Try again"
 		failed = false;
 		myReviews()
