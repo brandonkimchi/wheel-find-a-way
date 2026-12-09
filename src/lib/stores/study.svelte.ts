@@ -1,35 +1,28 @@
-import { supabase } from '#lib/supabase.ts';
+/** from the Prolific study (Study → Completion paths); change it here if the study changes */
+const COMPLETION_CODE = 'C1QBBZ5U';
 
 /**
- * A study participant: someone who opened the app through a study link,
- *   /map?study          (they get the next participant number: 1, 2, 3, …)
- *   /map?study=P07      (you choose their ID)
- * It's kept in the browser so it survives moving between screens. The study card
- * (StudyCard.svelte) shows their number and the task, then how long it took; the
- * time is also saved to task_timings (src/lib/usability.ts) with the participant ID
- * in its participant_id column, so it can be matched to their form answers.
+ * A Prolific participant. Prolific opens the app with their IDs in the link
+ * (?PROLIFIC_PID=…&STUDY_ID=…&SESSION_ID=…). They're kept in the browser so they
+ * survive moving between screens, saved with the task timing (src/lib/usability.ts,
+ * the Prolific ID in its participant_id column),
+ * and the study card (StudyCard.svelte) sends them back to Prolific when done.
  */
 interface Participant {
 	pid: string;
-	/** numbered here ("" until the number arrives); "Start again" gets the next one */
-	auto: boolean;
-	/** Report tapped → report removed, once the task is done */
-	ms: number | null;
+	studyId: string | null;
+	sessionId: string | null;
+	done: boolean;
 }
 
-const KEY = 'wfaw.study';
-
-/** if the next number can't be fetched (no signal): a made-up ID, still unique */
-function fallbackId(): string {
-	return 'P-' + crypto.randomUUID().slice(0, 4);
-}
+const KEY = 'wfaw.prolific';
 
 function fromLink(): Participant | null {
 	const q = new URLSearchParams(window.location.search);
-	const given = q.get('study');
-	if (given === null) return null;
-	const pid = given.trim();
-	return pid ? { pid, auto: false, ms: null } : { pid: '', auto: true, ms: null };
+	// PROLIFIPID too: a typo'd parameter name in the Prolific study settings
+	const pid = q.get('PROLIFIC_PID') ?? q.get('PROLIFIPID');
+	if (!pid) return null;
+	return { pid, studyId: q.get('STUDY_ID'), sessionId: q.get('SESSION_ID'), done: false };
 }
 
 function saved(): Participant | null {
@@ -47,46 +40,26 @@ class StudyState {
 		if (typeof window === 'undefined') return;
 		const linked = fromLink();
 		const kept = saved();
-		// a reload (or a bare ?study again) keeps where they were; another ID starts fresh
-		const same = linked && kept && (linked.auto || linked.pid === kept.pid);
-		this.participant = linked && !same ? linked : kept;
+		// a new link (another session) starts fresh; a reload keeps where they were
+		this.participant =
+			linked && !(kept?.pid === linked.pid && kept.sessionId === linked.sessionId) ? linked : kept;
 		this.#save();
-		if (this.participant?.auto && !this.participant.pid) this.#number();
 	}
 
-	/** give a new participant the next number (supabase/21_participant_numbers.sql) */
-	async #number() {
-		let pid = fallbackId();
-		if (supabase) {
-			const { data, error } = await supabase.rpc('next_participant');
-			if (error) console.error('No participant number:', error.message);
-			else pid = String(data);
-		}
-		if (this.participant?.auto && !this.participant.pid) {
-			this.participant = { ...this.participant, pid };
-			this.#save();
-		}
-	}
-
-	/** columns for task_timings (empty for anyone not in the study) */
+	/** columns for task_timings (empty for anyone not from Prolific) */
 	get ids() {
 		return this.participant ? { participant_id: this.participant.pid } : {};
 	}
 
-	/** the task is done: show how long it took */
-	finished(ms: number) {
-		if (!this.participant) return;
-		this.participant = { ...this.participant, ms };
-		this.#save();
-	}
+	/** where "Return to Prolific" goes */
+	readonly returnUrl = `https://app.prolific.com/submissions/complete?cc=${COMPLETION_CODE}`;
+	readonly code = COMPLETION_CODE;
 
-	/** do the task again, e.g. the next person on this phone */
-	again() {
-		const p = this.participant;
-		if (!p) return;
-		this.participant = { pid: p.auto ? '' : p.pid, auto: p.auto, ms: null };
+	/** the task was done and its timing saved */
+	finished() {
+		if (!this.participant) return;
+		this.participant = { ...this.participant, done: true };
 		this.#save();
-		if (p.auto) this.#number();
 	}
 
 	#save() {

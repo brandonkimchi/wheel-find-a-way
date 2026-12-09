@@ -123,7 +123,7 @@
 	async function send() {
 		const where = at();
 		if (!kind) return;
-		if (!photo) return toast.show('Take a photo of it first');
+		// TEMPORARY (usability study): the photo is optional
 		if (!described) return toast.show('Add a short description first');
 		if (!where) return toast.show('Waiting for your location…');
 		sending = true;
@@ -234,7 +234,7 @@
 					<span class="retake"><Camera size={16} /> Retake</span>
 				{:else}
 					<Camera size={28} />
-					<span>Take a photo <small>(required)</small></span>
+					<span>Take a photo <small>(optional)</small></span>
 				{/if}
 			</label>
 			<div class="desc-head">
@@ -264,26 +264,15 @@
 				rows="2"
 				disabled={sending}
 				bind:value={description}></textarea>
-			{#if !failure && !sending && (!photo || !described)}
+			{#if !failure && !sending && !described}
 				<!-- why Report is greyed out -->
-				<p class="needed">
-					{!photo && !described
-						? 'Take a photo and add a short description to report it.'
-						: !photo
-							? 'Take a photo to report it.'
-							: 'Add a short description — a quick phrase above is enough.'}
-				</p>
+				<p class="needed">Add a short description — a quick phrase above is enough.</p>
 			{/if}
 			{#if failure}
 				<p class="failure" role="alert">{failure}</p>
 			{/if}
 			<div class="buttons">
-				<button
-					type="button"
-					class="btn primary"
-					disabled={sending || !photo || !described}
-					onclick={send}
-				>
+				<button type="button" class="btn primary" disabled={sending || !described} onclick={send}>
 					{#if !sending}
 						{failure ? 'Try again' : 'Report'}
 					{:else if step === 'save'}

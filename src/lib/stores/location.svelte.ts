@@ -45,6 +45,12 @@ const MIN_MOVE_M = 3;
 const SMOOTHING = 0.35;
 
 /**
+ * TEMPORARY (usability study): everyone is placed at SUTD and the phone's GPS is
+ * never asked, so participants get no location prompt. Set to null to use real GPS.
+ */
+const FIXED_AT: LngLat | null = [103.9638, 1.3413];
+
+/**
  * Where the rider is. Two sources behind one interface:
  *  - 'gps'  → the phone's real GPS (needs HTTPS + permission)
  *  - 'mock' → replays a route line at cycling speed, so you can demo and
@@ -140,6 +146,14 @@ class Location {
 		const wasMock = this.mode === 'mock';
 		this.stop();
 		this.mode = 'gps';
+		if (FIXED_AT) {
+			this.error = null;
+			this.status = 'ok';
+			this.accuracy = 5;
+			this.speed = 0;
+			this.position = FIXED_AT;
+			return;
+		}
 		if (!('geolocation' in navigator)) {
 			this.error = 'This browser has no GPS access';
 			this.status = 'unsupported';
