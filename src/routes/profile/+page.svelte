@@ -16,13 +16,19 @@
 	import Avatar from '#lib/components/Avatar.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
+	import { STUDY_UI } from '#lib/usability.ts';
+
+	// TEMPORARY (study v1, old UI): a guest gets a bare profile with just "Reported
+	// hazards", because that's the only place to remove a report in the old UI.
+	const guestProfile = $derived(STUDY_UI === 1 && !auth.member);
 
 	// Not signed in → send to the login screen.
 	$effect(() => {
-		if (supabase && auth.ready && !auth.member) goto(resolve('/login'), { replaceState: true });
+		if (supabase && auth.ready && !auth.member && !guestProfile)
+			goto(resolve('/login'), { replaceState: true });
 	});
 
-	const menu = [
+	const fullMenu = [
 		{
 			label: 'Friends and Followers',
 			icon: UserCheck,
@@ -39,6 +45,10 @@
 		{ label: 'Settings', icon: Settings, onclick: () => goto(resolve('/profile/settings')) }
 	];
 
+	const menu = $derived(
+		guestProfile ? fullMenu.filter((m) => m.label === 'Reported hazards') : fullMenu
+	);
+
 	const km = $derived(Math.round(auth.profile?.total_km ?? 0));
 </script>
 
@@ -48,19 +58,20 @@
 		<h2>Accounts aren't set up yet</h2>
 		<p>Add the Supabase keys to the environment to enable login.</p>
 	</div>
-{:else if auth.member}
+{:else if auth.member || guestProfile}
 	<div class="profile">
 		<header class="me">
 			<button
 				type="button"
 				class="photo"
 				aria-label="Change profile photo"
+				disabled={guestProfile}
 				onclick={() => goto(resolve('/profile/settings'))}
 			>
 				<Avatar url={auth.profile?.avatar_url} size={84} stroke={1.2} />
 			</button>
 			<div>
-				<h2>{auth.profile?.username ?? '…'}</h2>
+				<h2>{guestProfile ? 'Guest' : (auth.profile?.username ?? '…')}</h2>
 				<p class="km"><Bike size={18} /> {km} km</p>
 			</div>
 		</header>

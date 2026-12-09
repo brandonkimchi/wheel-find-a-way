@@ -10,7 +10,7 @@
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { hazards } from '#lib/stores/hazards.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
-	import { reportTimer } from '#lib/usability.ts';
+	import { reportTimer, STUDY_UI } from '#lib/usability.ts';
 
 	let { hazard, onclose }: { hazard: Hazard; onclose: () => void } = $props();
 
@@ -79,10 +79,13 @@
 				<Pencil size={15} />
 				{said ? 'Edit description' : 'Add a description'}
 			</button>
-			<button type="button" class="remove-btn" disabled={removing} onclick={remove}>
-				<Trash2 size={15} />
-				{removing ? 'Removing…' : 'Remove my report'}
-			</button>
+			<!-- old UI (study v1): no remove here; it's under Profile → Reported hazards -->
+			{#if STUDY_UI === 2}
+				<button type="button" class="remove-btn" disabled={removing} onclick={remove}>
+					<Trash2 size={15} />
+					{removing ? 'Removing…' : 'Remove my report'}
+				</button>
+			{/if}
 		{/if}
 	{/if}
 	<p class="meta">
