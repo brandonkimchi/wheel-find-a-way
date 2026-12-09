@@ -1,5 +1,6 @@
 import { answeredIds, hazardsIn, type Hazard } from '#lib/services/hazards.ts';
 import { auth } from '#lib/stores/auth.svelte.ts';
+import { FIXED_AT } from '#lib/stores/location.svelte.ts';
 import { supabase } from '#lib/supabase.ts';
 import type { LngLat } from '#lib/types.ts';
 
@@ -50,7 +51,7 @@ class HazardStore {
 				sameRider ? null : answeredIds()
 			]);
 			if (this.#lastBox !== box) return; // a newer load is on its way
-			this.list = list;
+			this.list = list.filter(shown);
 			if (answered) {
 				this.answered = answered;
 				this.#answeredFor = who;
@@ -115,6 +116,15 @@ class HazardStore {
 	markAnswered(id: string) {
 		this.answered = new Set([...this.answered, id]);
 	}
+}
+
+/**
+ * TEMPORARY (usability study): each participant sees only the pins they reported
+ * themselves, so 30 people testing at once (all placed at the same SUTD spot)
+ * don't see each other's pins, or anyone else's. Turns off with FIXED_AT = null.
+ */
+function shown(h: Hazard): boolean {
+	return !FIXED_AT || h.user_id === auth.user?.id;
 }
 
 function contains([[w, s], [e, n]]: [LngLat, LngLat], [[w2, s2], [e2, n2]]: [LngLat, LngLat]) {
