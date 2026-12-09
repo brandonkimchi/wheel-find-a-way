@@ -48,7 +48,7 @@ const SMOOTHING = 0.35;
  * TEMPORARY (usability study): everyone is placed at SUTD and the phone's GPS is
  * never asked, so participants get no location prompt. Set to null to use real GPS.
  */
-const FIXED_AT: LngLat | null = [103.9638, 1.3413];
+export const FIXED_AT: LngLat | null = [103.9638, 1.3413];
 
 /**
  * Where the rider is. Two sources behind one interface:
