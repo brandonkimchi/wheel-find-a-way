@@ -250,9 +250,21 @@ export async function reportHazard(
 	kind: HazardKind,
 	description: string,
 	at: LngLat,
-	photo: File,
+	photo: File | null,
 	onStep?: (step: ReportStep) => void
 ) {
+	// TEMPORARY (usability study): the photo is optional
+	if (!photo) {
+		onStep?.('save');
+		const { data, error } = await db()
+			.from('hazards')
+			.insert({ kind, description: description.trim(), lng: at[0], lat: at[1] })
+			.select('id')
+			.single();
+		if (error) throw new ReportError('save', error);
+		return { id: data.id as string, photo_url: null };
+	}
+
 	onStep?.('photo');
 	let blob: Blob;
 	try {

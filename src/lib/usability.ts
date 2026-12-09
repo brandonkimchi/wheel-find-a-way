@@ -47,8 +47,8 @@ export const reportTimer = {
 		pending = null;
 		const now = Date.now();
 		const ids = study.ids;
-		// show the participant their time straight away, before it's saved
-		study.finished(now - p.openedAt);
+		// the completion code shows straight away, even if saving fails below
+		study.finished();
 		const { error } = await supabase.from('task_timings').insert({
 			task: 'report_then_undo',
 			hazard_kind: p.kind,
