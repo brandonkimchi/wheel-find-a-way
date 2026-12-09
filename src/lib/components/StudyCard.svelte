@@ -1,7 +1,7 @@
 <script lang="ts">
-	// The Prolific study task, floating under the header for participants only
-	// (src/lib/stores/study.svelte.ts). Once the report has been undone, it sends
-	// them back to Prolific with the completion code.
+	// The study task, floating under the header for participants only
+	// (src/lib/stores/study.svelte.ts). Once the report has been undone, it shows
+	// the completion code to enter on CloudResearch Connect.
 	import { ClipboardList, ChevronDown, ChevronUp } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -28,8 +28,9 @@
 			<p class="small">Your completion code:</p>
 			<button type="button" class="code" onclick={copy}>{study.code}</button>
 			{#if copied}<p class="small">Copied</p>{/if}
-			<p class="small">Enter it on Prolific, or tap the button to go straight back.</p>
-			<a class="primary" href={study.returnUrl}>Return to Prolific</a>
+			<p class="small">
+				Enter this code on CloudResearch Connect to finish. Tap the code to copy it.
+			</p>
 		{:else}
 			<button type="button" class="head" onclick={() => (hidden = !hidden)}>
 				<ClipboardList size={18} />
@@ -112,7 +113,7 @@
 		text-align: center;
 		text-decoration: none;
 	}
-	/* big enough to read off and type into Prolific; tap copies it */
+	/* big enough to read off and type into CloudResearch Connect; tap copies it */
 	.code {
 		padding: var(--sp-2);
 		border: 1.5px dashed var(--border-strong);

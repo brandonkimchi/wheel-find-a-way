@@ -1,12 +1,13 @@
-/** from the Prolific study (Study → Completion paths); change it here if the study changes */
-const COMPLETION_CODE = 'C1QBBZ5U';
+/** from the CloudResearch Connect project; change it here if the study changes */
+const COMPLETION_CODE = 'A1749729F2';
 
 /**
- * A Prolific participant. Prolific opens the app with their IDs in the link
- * (?PROLIFIC_PID=…&STUDY_ID=…&SESSION_ID=…). They're kept in the browser so they
- * survive moving between screens, saved with the task timing (src/lib/usability.ts,
- * the Prolific ID in its participant_id column),
- * and the study card (StudyCard.svelte) sends them back to Prolific when done.
+ * A study participant. CloudResearch Connect opens the app with their IDs in the
+ * link (?participantId=…&assignmentId=…&projectId=…; Prolific's PROLIFIC_PID /
+ * STUDY_ID / SESSION_ID work too). They're kept in the browser so they survive
+ * moving between screens, saved with the task timing (src/lib/usability.ts, the
+ * participant's ID in its participant_id column), and the study card
+ * (StudyCard.svelte) shows the completion code when they're done.
  */
 interface Participant {
 	pid: string;
@@ -19,10 +20,14 @@ const KEY = 'wfaw.prolific';
 
 function fromLink(): Participant | null {
 	const q = new URLSearchParams(window.location.search);
-	// PROLIFIPID too: a typo'd parameter name in the Prolific study settings
-	const pid = q.get('PROLIFIC_PID') ?? q.get('PROLIFIPID');
+	const pid = q.get('participantId') ?? q.get('PROLIFIC_PID') ?? q.get('PROLIFIPID');
 	if (!pid) return null;
-	return { pid, studyId: q.get('STUDY_ID'), sessionId: q.get('SESSION_ID'), done: false };
+	return {
+		pid,
+		studyId: q.get('projectId') ?? q.get('STUDY_ID'),
+		sessionId: q.get('assignmentId') ?? q.get('SESSION_ID'),
+		done: false
+	};
 }
 
 function saved(): Participant | null {
@@ -46,13 +51,11 @@ class StudyState {
 		this.#save();
 	}
 
-	/** columns for task_timings (empty for anyone not from Prolific) */
+	/** columns for task_timings (empty for anyone not in the study) */
 	get ids() {
 		return this.participant ? { participant_id: this.participant.pid } : {};
 	}
 
-	/** where "Return to Prolific" goes */
-	readonly returnUrl = `https://app.prolific.com/submissions/complete?cc=${COMPLETION_CODE}`;
 	readonly code = COMPLETION_CODE;
 
 	/** the task was done and its timing saved */
